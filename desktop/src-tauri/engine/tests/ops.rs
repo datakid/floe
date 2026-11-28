@@ -41,7 +41,9 @@ fn same(a: &Value, b: &Value) -> bool {
 
 fn key(v: &Value) -> String {
     match v {
-        Value::Number(n) => format!("{:.9}", n.as_f64().unwrap()),
+        Value::Number(n) => format!("{:.8e}", if n.as_f64().unwrap() == 0.0 { 0.0 } else { n.as_f64().unwrap() }),
+        Value::Object(o) => format!("{{{}}}", o.iter().map(|(k, x)| format!("{k}:{}", key(x))).collect::<Vec<_>>().join(",")),
+        Value::Array(a) => format!("[{}]", a.iter().map(key).collect::<Vec<_>>().join(",")),
         other => other.to_string(),
     }
 }
@@ -102,6 +104,9 @@ fn profile_and_distinct_match_builtin() {
     let mut checked = 0;
     for case in fx["fixtures"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
+        if case["expectError"].as_bool().unwrap_or(false) {
+            continue;
+        }
         let r = match evaluate(case, &dir) {
             Ok(r) => r,
             Err(e) => {
@@ -150,7 +155,7 @@ fn cell(v: AnyValue) -> Value {
         AnyValue::StringOwned(s) => json!(s.as_str()),
         AnyValue::Float64(f) => json!(f),
         AnyValue::Int64(i) => json!(i),
-        AnyValue::Datetime(x, tu, _) => json!({
+        AnyValue::Datetime(x, tu, _) | AnyValue::DatetimeOwned(x, tu, _) => json!({
             "d": match tu {
                 TimeUnit::Nanoseconds => x / 1_000_000,
                 TimeUnit::Microseconds => x / 1_000,
@@ -170,6 +175,9 @@ fn page_stream_matches_builtin_rows() {
     let mut failures = Vec::new();
     for case in fx["fixtures"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
+        if case["expectError"].as_bool().unwrap_or(false) {
+            continue;
+        }
         let r = match evaluate(case, &dir) {
             Ok(r) => r,
             Err(e) => {

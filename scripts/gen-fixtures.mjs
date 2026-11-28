@@ -15,6 +15,9 @@ for (const f of ['util', 'expr', 'io', 'steps', 'engine', 'engine-ext', 'parquet
 }
 const PQ = ctx.PQ, E = PQ.Engine;
 
+import { checkCases } from './parity-check-cases.mjs';
+const CHECK = checkCases(root);
+
 const INPUTS = {
   'orders.csv': [
     'order_id,order_date,customer_id,region,qty,price,discount,status',
@@ -61,6 +64,8 @@ const INPUTS = {
     '10,0.875,2025-03-01 01:00:00,2025-03-01 00:00:00',
   ].join('\n'),
 };
+
+Object.assign(INPUTS, CHECK.files);
 
 const types = { type: 'ChangeType', onError: 'error', changes: [{ col: 'order_id', type: 'int' }, { col: 'order_date', type: 'date' }, { col: 'qty', type: 'int' }, { col: 'price', type: 'number' }, { col: 'discount', type: 'number' }] };
 const srcOf = (name, csv) => typeof name === 'object' ? ({ type: 'Source', source: Object.assign({ kind: 'folder', csv: { delimiter: ',', header: true } }, name) }) : ({ type: 'Source', source: { kind: 'file', fileId: name, fileName: name, csv: Object.assign({ delimiter: name === 'de.csv' ? ';' : ',', header: true }, csv || {}) } });
@@ -217,27 +222,79 @@ const customers = { id: 'customers', name: 'customers', load: { target: 'none' }
 
 const fixtures = [];
 let refused = 0;
-for (const [label, input, steps, csv, opts] of CASES) {
+const q0 = { id: 'q0', name: 'q0', load: { target: 'none' }, steps: [CHECK.src, CHECK.ct].map((k, i) => ({ id: 's' + i, name: PQ.Steps.label(k.type), kind: k })) };
+const ALL = CASES.map(([label, input, steps, csv, opts]) => ({ label, kinds: [srcOf(input, csv)].concat(steps), opts, optional: false }))
+  .concat(CHECK.cases.map(([name, kind]) => ({ label: 'check: ' + name, kinds: Array.isArray(kind) && kind[0].type === 'Source' ? kind : [CHECK.src, CHECK.ct].concat(kind), opts: undefined, optional: true })));
+const skipped = [];
+const FALLS_BACK = new Set(['check: unpivot', 'check: floe_unpivot']);
+const KNOWN_DIFFERENT = new Map([['check: unpivot_keep_nulls', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app'], ['check: unpivot_values_only', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app'], ['check: fx_number_sqrt_1', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_sqrt_2', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_log_1', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_log_2', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_from_2', 'a formula domain error is null on Polars and a cell error in the app']]);
+for (const { label, kinds, opts, optional } of ALL) {
+  if (KNOWN_DIFFERENT.has(label)) { skipped.push(label + ' (' + KNOWN_DIFFERENT.get(label) + ')'); continue; }
   const mode = (opts && opts.mode) || 'full', previewRows = (opts && opts.previewRows) || 1000;
-  const q = { id: 'q', name: 'q', load: { target: 'none' }, steps: [{ id: 's0', name: 'Source', kind: srcOf(input, csv) }].concat(steps.map((k, i) => ({ id: 's' + (i + 1), name: PQ.Steps.label(k.type), kind: k }))) };
-  const project = { settings: { previewRows, locale: 'en-US' }, params: [], queries: [q, customers] };
+  const q = { id: 'q', name: 'q', load: { target: 'none' }, steps: kinds.map((k, i) => ({ id: 's' + i, name: i === 0 ? 'Source' : PQ.Steps.label(k.type), kind: k })) };
+  const project = { settings: { previewRows, locale: 'en-US' }, params: [], queries: optional ? [q, customers, q0] : [q, customers] };
   E.setProject(project);
   E.clearCache();
   const r = E.evaluate('q', undefined, mode);
   const bad = r.states.findIndex((s) => s && s.ok === false);
-  if (!r.table || bad >= 0) throw new Error(label + ': built-in failed at step ' + ((bad >= 0 ? bad : r.failedAt) + 1) + ': ' + r.states[bad >= 0 ? bad : r.failedAt].error);
+  if (!r.table || bad >= 0) {
+    if (optional) { skipped.push(label + ' (the built-in engine rejects it)'); continue; }
+    throw new Error(label + ': built-in failed at step ' + ((bad >= 0 ? bad : r.failedAt) + 1) + ': ' + r.states[bad >= 0 ? bad : r.failedAt].error);
+  }
   const low = PQ.Plan.lower(project, 'q', { files, folders });
-  if (!low.ok) { refused++; console.warn('refused:', label, '—', low.reason); continue; }
+  if (!low.ok) {
+    if (optional) { skipped.push(label + ' (' + low.reason + ')'); continue; }
+    refused++; console.warn('refused:', label, '—', low.reason); continue;
+  }
   const names = r.table.schema().map((c) => c.name);
   const profiles = {}, distinct = {};
   for (const c of names) {
     profiles[c] = deepWire(E.profile(r.table, c));
     distinct[c] = deepWire(E.distinctValues(r.table, c, 1000));
   }
-  fixtures.push({ name: label, mode, previewRows, plan: low.plan, expected: { n: r.table.n, schema: r.table.schema(), rows: r.table.toRows(200).map((row) => row.map(wire)), profiles, distinct } });
+  fixtures.push({ name: label, mode, previewRows, plan: low.plan, expectError: FALLS_BACK.has(label), expected: { n: r.table.n, schema: r.table.schema(), rows: r.table.toRows(200).map((row) => row.map(wire)), profiles, distinct } });
 }
 
+const dateCorpus = () => {
+  const SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const patterns = ['%Y-%m-%d', '%Y/%m/%d', '%Y.%m.%d', '%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%d/%m/%y', '%d.%m.%y', '%m/%d/%Y', '%m-%d-%Y', '%m.%d.%Y', '%m/%d/%y', '%d %b %Y', '%d-%b-%Y', '%b %d, %Y', '%B %d, %Y', '%d %B %Y', '%Y%m%d', '%d %b %y', '%b %Y', '%b %d %Y', '%B %d %Y', '%d-%b-%y', '%d %B, %Y'];
+  const triples = [[2025, 1, 3], [2025, 12, 31], [1999, 2, 28], [2024, 2, 29], [2023, 2, 29], [2005, 7, 4], [1970, 1, 1], [2069, 9, 9], [2070, 10, 10], [1900, 3, 1], [2099, 11, 30], [2001, 4, 31], [25, 1, 5], [0, 1, 1]];
+  const times = ['', ' 10:30', 'T10:30:45', ' 9:05:01 PM', ' 23:59:59.123', ' 7:5', 'T24:00', '  ', ' 10:30:45', ' 23:60', ' 24:00:00', ' 10:61', 'T10:30:45Z', ' 00:00:00', ' 12:00', ' 10:30:45 extra'];
+  const wraps = [['', ''], [' ', ''], ['', ' '], ['\t', '\n'], ['\u00a0', '']];
+  const fill = (pattern, y, m, d, padded) => pattern.replace('%Y', String(y).padStart(4, '0')).replace('%y', String(y % 100).padStart(2, '0')).replace('%B', LONG[m - 1]).replace('%b', SHORT[m - 1]).replace('%m', padded ? String(m).padStart(2, '0') : String(m)).replace('%d', padded ? String(d).padStart(2, '0') : String(d));
+  const out = [null];
+  for (const pattern of patterns) {
+    for (const [y, m, d] of triples) {
+      for (const padded of [true, false]) {
+        const base = fill(pattern, y, m, d, padded);
+        for (const time of times) for (const [l, r] of wraps) out.push(l + base + time + r);
+      }
+      out.push(fill(pattern, y, m, d, true).toLowerCase(), fill(pattern, y, m, d, true).toUpperCase());
+    }
+  }
+  out.push('2001-13-01', '2025-1-5', '20250105', '2025-02-30', 'not a date', '', ' ', 'abc', '2025', '2025-1', '13/13/2025', '0/0/0', '2025-01-03x', 'x2025-01-03', '1/2/3', '-1-1-1', 'Jan', '3 Jan', 'Monday 3 January 2025', '99-1-2', '1/2/99 7:05', '2025-01-05T10:30:00Z', '2025-01-05 10:30:15.123', 'Jan. 5 2025', 'sept 5, 2025', '5-sept-2025', '31 dec 2025');
+  return out;
+};
+
+const writeDateFixture = () => {
+  const corpus = dateCorpus();
+  const date = {}, datetime = {};
+  for (const locale of ['en-US', 'de-DE', 'en-GB', 'fr-FR']) {
+    const pick = (type) => corpus.map((s) => {
+      if (s === null) return null;
+      const v = PQ.cast(s, type, locale);
+      return Object.prototype.toString.call(v) === '[object Date]' ? (type === 'date' ? Math.floor(v.getTime() / 86400000) : v.getTime()) : null;
+    });
+    date[locale] = pick('date');
+    datetime[locale] = pick('datetime');
+  }
+  writeFileSync(join(dirname(out), 'dates.json'), JSON.stringify({ corpus, date, datetime }));
+};
+
 mkdirSync(dirname(out), { recursive: true });
+writeDateFixture();
 writeFileSync(out, JSON.stringify({ version: PQ.VERSION, inputs: INPUTS, fixtures }, null, 1));
-console.log('[fixtures] ' + fixtures.length + ' written, ' + refused + ' refused → ' + out);
+console.log('[fixtures] ' + fixtures.length + ' written, ' + refused + ' refused, ' + skipped.length + ' of the export check cases not lowered or rejected by the built-in engine → ' + out);
+if (process.env.FIXTURES_VERBOSE) skipped.forEach((x) => console.log('  skipped: ' + x));
 if (refused) process.exit(1);

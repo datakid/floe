@@ -27,7 +27,7 @@
   node scripts/floe.mjs plan project.floe --query <name>
   ```
   Exit codes: 0 ok · 1 query failed · 2 usage · 3 input missing. `npm link` installs it as `floe`.
-- Tests: 134 golden tests in `tests.html`, the UI end-to-end test in `tests-ui.html`, and the Rust tests in `engine/tests` (`plan.rs`, `ops.rs`, `sql.rs`, `cancel.rs` and `parity.rs`, which runs the 123 fixtures from `scripts/gen-fixtures.mjs` against the built-in engine and compares every column's profile and distinct values). `npm run test:engine` in `desktop` runs the Rust tests and prints their count.
+- Tests: 134 golden tests in `tests.html`, the UI end-to-end test in `tests-ui.html`, and the Rust tests in `engine/tests` (`plan.rs`, `ops.rs`, `sql.rs`, `cancel.rs` and `parity.rs`, which runs the 382 fixtures from `scripts/gen-fixtures.mjs` against the built-in engine and compares every column's profile and distinct values). `npm run test:engine` in `desktop` runs the Rust tests and prints their count.
 
 ## What's new in 1.1
 - **Engine indicator** in the status bar: `● Built-in · 42 ms · Sample 1,000`. Click it (or press Enter on it) for engine, location, last run, data scope and, on desktop, why that engine ran. The dot shows idle, busy, starting or error. On phones it shrinks to the dot and engine name.
@@ -209,6 +209,8 @@ Custom SQL is lowered to Polars only when `js/plan.js` can read the whole statem
 - Polars sorts text in plain character order, while the built-in engine uses natural, accent-insensitive order. This also decides the minimum and maximum shown for text columns in the profile.
 - With Polars, per-step row counts show only for the selected step.
 - Division by zero gives null instead of a cell error.
+- A formula that has no result for its input (square root or logarithm of a negative number, logarithm of zero, Number.From of text that is not a number) gives null on Polars and a cell error in the app.
+- Unpivot of columns that are all numbers but of different types (whole numbers and decimals) types the value column `number` on Polars and `any` in the app. Unpivot of columns of other mixed types, which the app keeps cell by cell, runs on the built-in engine.
 - Custom SQL, where AlaSQL is the one that departs from SQL and Polars follows the standard:
   - A result with no rows keeps its columns on Polars; AlaSQL returns a table with no columns.
   - Column types follow the Polars type. The built-in engine infers them from the values, so a result of whole numbers is `int` there and `number` on Polars, and a column of only nulls is `any` there.

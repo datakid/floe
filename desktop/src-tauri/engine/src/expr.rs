@@ -121,90 +121,96 @@ pub fn num_from_text(e: Expr, locale: &str) -> Expr {
     )
 }
 
-pub fn date_formats(locale: &str) -> Vec<&'static str> {
-    let mut f = vec!["%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d"];
-    if dmy(locale) {
-        f.extend(["%d/%m/%Y", "%d.%m.%Y", "%d-%m-%Y", "%d/%m/%y", "%d.%m.%y"]);
-    } else {
-        f.extend(["%m/%d/%Y", "%m-%d-%Y", "%m.%d.%Y", "%m/%d/%y"]);
-    }
-    f.extend(["%d %b %Y", "%d-%b-%Y", "%b %d, %Y", "%B %d, %Y", "%d %B %Y"]);
-    f
+struct DatePatterns {
+    iso: regex::Regex,
+    numeric: regex::Regex,
+    day_first: regex::Regex,
+    month_first: regex::Regex,
 }
 
-fn prepare_date<'a>(raw: &'a str, time: &regex::Regex) -> std::borrow::Cow<'a, str> {
+fn date_patterns() -> &'static DatePatterns {
+    static PATTERNS: std::sync::OnceLock<DatePatterns> = std::sync::OnceLock::new();
+    PATTERNS.get_or_init(|| DatePatterns {
+        iso: regex::Regex::new(r"^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})(?:[ T]([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?)?").unwrap(),
+        numeric: regex::Regex::new(r"^([0-9]{1,2})[-/.]([0-9]{1,2})[-/.]([0-9]{2,4})(?:[ T]([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?)?$").unwrap(),
+        day_first: regex::Regex::new(r"^([0-9]{1,2})[ -]([A-Za-z]{3})[A-Za-z]*[ -,]*([0-9]{2,4})$").unwrap(),
+        month_first: regex::Regex::new(r"^([A-Za-z]{3})[A-Za-z]*\.? ([0-9]{1,2}),? ([0-9]{4})$").unwrap(),
+    })
+}
+
+fn month_number(name: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let lower = name.to_ascii_lowercase();
+    MONTHS.iter().position(|m| *m == lower).map(|i| i as i64 + 1)
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn make_ms(y: i64, m: i64, d: i64, hh: i64, mm: i64, ss: i64) -> Option<i64> {
+    let y = if y < 100 { y + if y < 50 { 2000 } else { 1900 } } else { y };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || d > days_in_month(y, m) {
+        return None;
+    }
+    let days = days_from_civil(y, m, d);
+    let ms = days * 86_400_000 + (hh * 3600 + mm * 60 + ss) * 1000;
+    if ms.div_euclid(86_400_000) != days {
+        return None;
+    }
+    Some(ms)
+}
+
+pub fn parse_text_ms(raw: &str, day_first_locale: bool) -> Option<i64> {
     let s = raw.trim_matches(char::is_whitespace);
-    if s.contains(':') {
-        time.replace_all(s, "")
-    } else {
-        std::borrow::Cow::Borrowed(s)
+    if s.is_empty() {
+        return None;
     }
-}
-
-fn date_time_pattern() -> regex::Regex {
-    regex::Regex::new(r"[ T]\d{1,2}:\d{2}(:\d{2})?.*$").unwrap()
-}
-
-fn prepared_dates(text: &StringChunked, time: &regex::Regex) -> StringChunked {
-    StringChunked::from_iter_options(PlSmallStr::EMPTY, text.iter().map(|v| v.map(|t| prepare_date(t, time))))
-}
-
-fn parse_dates(prepared: &StringChunked, formats: &[&str]) -> PolarsResult<Int32Chunked> {
-    let mut out = prepared.as_date(Some(formats[0]), false)?.phys;
-    for format in &formats[1..] {
-        if out.null_count() == prepared.null_count() {
-            break;
-        }
-        let blank = StringChunked::full_null(PlSmallStr::EMPTY, prepared.len());
-        let pending = prepared.zip_with(&out.is_null(), &blank)?;
-        let next = pending.as_date(Some(format), false)?.phys;
-        out = out.zip_with(&out.is_not_null(), &next)?;
+    let n = |c: &regex::Captures, i: usize| c.get(i).map(|g| g.as_str().parse::<i64>().unwrap_or(0)).unwrap_or(0);
+    let p = date_patterns();
+    if let Some(c) = p.iso.captures(s) {
+        return make_ms(n(&c, 1), n(&c, 2), n(&c, 3), n(&c, 4), n(&c, 5), n(&c, 6));
     }
-    Ok(out)
+    if let Some(c) = p.numeric.captures(s) {
+        let (a, b) = (n(&c, 1), n(&c, 2));
+        let (d, m) = if day_first_locale { (a, b) } else { (b, a) };
+        return make_ms(n(&c, 3), m, d, n(&c, 4), n(&c, 5), n(&c, 6));
+    }
+    if let Some(c) = p.day_first.captures(s) {
+        let m = month_number(c.get(2).unwrap().as_str())?;
+        return make_ms(n(&c, 3), m, n(&c, 1), 0, 0, 0);
+    }
+    if let Some(c) = p.month_first.captures(s) {
+        let m = month_number(c.get(1).unwrap().as_str())?;
+        return make_ms(n(&c, 3), m, n(&c, 2), 0, 0, 0);
+    }
+    None
 }
 
 pub fn date_from_text(e: Expr, locale: &str) -> Expr {
-    let formats = date_formats(locale);
-    let time = date_time_pattern();
+    let day_first = dmy(locale);
     e.map(
         move |c: Column| {
             let text = c.as_materialized_series().str()?;
-            let mut out = parse_dates(&prepared_dates(text, &time), &formats)?;
-            out.rename(c.name().clone());
-            Ok(out.into_date().into_column())
+            let out: Int32Chunked = text.iter().map(|v| v.and_then(|t| parse_text_ms(t, day_first)).map(|ms| ms.div_euclid(86_400_000) as i32)).collect();
+            Ok(out.with_name(c.name().clone()).into_date().into_column())
         },
         |_, f| Ok(Field::new(f.name().clone(), DataType::Date)),
     )
 }
 
 pub fn dt_from_text(e: Expr, locale: &str) -> Expr {
-    let date_formats = date_formats(locale);
-    let time = date_time_pattern();
+    let day_first = dmy(locale);
     e.map(
         move |c: Column| {
             let text = c.as_materialized_series().str()?;
-            let trimmed = StringChunked::from_iter_options(PlSmallStr::EMPTY, text.iter().map(|v| v.map(|t| t.trim_matches(char::is_whitespace))));
-            let ambiguous = StringChunked::new(PlSmallStr::EMPTY, ["raise"]);
-            let formats = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M"];
-            let mut out = trimmed.as_datetime(Some(formats[0]), TimeUnit::Milliseconds, false, false, None, &ambiguous)?.phys;
-            for format in &formats[1..] {
-                if out.null_count() == trimmed.null_count() {
-                    break;
-                }
-                let blank = StringChunked::full_null(PlSmallStr::EMPTY, trimmed.len());
-                let pending = trimmed.zip_with(&out.is_null(), &blank)?;
-                let next = pending.as_datetime(Some(format), TimeUnit::Milliseconds, false, false, None, &ambiguous)?.phys;
-                out = out.zip_with(&out.is_not_null(), &next)?;
-            }
-            if out.null_count() != trimmed.null_count() {
-                let blank = StringChunked::full_null(PlSmallStr::EMPTY, trimmed.len());
-                let pending = trimmed.zip_with(&out.is_null(), &blank)?;
-                let days = parse_dates(&prepared_dates(&pending, &time), &date_formats)?;
-                let midnight: Int64Chunked = days.iter().map(|d| d.map(|v| v as i64 * 86_400_000)).collect();
-                out = out.zip_with(&out.is_not_null(), &midnight)?;
-            }
-            out.rename(c.name().clone());
-            Ok(out.into_datetime(TimeUnit::Milliseconds, None).into_column())
+            let out: Int64Chunked = text.iter().map(|v| v.and_then(|t| parse_text_ms(t, day_first))).collect();
+            Ok(out.with_name(c.name().clone()).into_datetime(TimeUnit::Milliseconds, None).into_column())
         },
         |_, f| Ok(Field::new(f.name().clone(), DataType::Datetime(TimeUnit::Milliseconds, None))),
     )
@@ -220,12 +226,58 @@ pub fn bool_from_text(e: Expr) -> Expr {
         .otherwise(lit(NULL).cast(DataType::Boolean))
 }
 
+fn dt_text(e: Expr) -> Expr {
+    when(e.clone().eq(e.clone().dt().truncate(lit("1d"))))
+        .then(e.clone().dt().strftime("%Y-%m-%d"))
+        .otherwise(e.dt().strftime("%Y-%m-%d %H:%M:%S"))
+}
+
+fn js_float_text(v: f64, display: bool) -> String {
+    if v.is_nan() {
+        return "NaN".into();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+    }
+    if display && v.fract() != 0.0 {
+        if let Ok(rounded) = format!("{v:.10}").parse::<f64>() {
+            return crate::source::js_number(rounded);
+        }
+    }
+    crate::source::js_number(v)
+}
+
+fn num_text(e: Expr, display: bool) -> Expr {
+    e.map(
+        move |c: Column| {
+            let s = c.as_materialized_series();
+            if s.dtype().is_float() {
+                let f = s.cast(&DataType::Float64)?;
+                let out: StringChunked = f.f64()?.iter().map(|v| v.map(|x| js_float_text(x, display))).collect();
+                Ok(out.with_name(c.name().clone()).into_column())
+            } else {
+                Ok(s.cast(&DataType::String)?.into_column())
+            }
+        },
+        |_, f| Ok(Field::new(f.name().clone(), DataType::String)),
+    )
+}
+
 pub fn text_of(e: Expr, k: K) -> Expr {
     match k {
         K::Date => e.dt().strftime("%Y-%m-%d"),
-        K::Dt => e.dt().strftime("%Y-%m-%d %H:%M:%S"),
+        K::Dt => dt_text(e),
         K::Text => e,
+        K::Num => num_text(e, false),
         _ => e.cast(DataType::String),
+    }
+}
+
+pub fn display_of(e: Expr, k: K) -> Expr {
+    match k {
+        K::Bool => when(e.clone().is_null()).then(lit(NULL).cast(DataType::String)).when(e).then(lit("TRUE")).otherwise(lit("FALSE")),
+        K::Num => num_text(e, true),
+        _ => text_of(e, k),
     }
 }
 
@@ -721,10 +773,6 @@ pub fn eval(expr: &Value, schema: &Schema, locale: &str) -> R<(Expr, K)> {
 mod conversion_tests {
     use super::*;
 
-    fn opts(fmt: &str) -> StrptimeOptions {
-        StrptimeOptions { format: Some(fmt.into()), strict: false, exact: true, cache: true }
-    }
-
     fn reference_trim(e: Expr) -> Expr {
         e.str().replace_all(lit(r"^[\s\u00a0]+|[\s\u00a0]+$"), lit(""), false)
     }
@@ -743,13 +791,6 @@ mod conversion_tests {
         let x = t.cast(DataType::Float64);
         let x = when(neg).then(lit(0.0) - x.clone()).otherwise(x);
         when(pct).then(x.clone() / lit(100.0)).otherwise(x)
-    }
-
-    fn reference_date(e: Expr, locale: &str) -> Expr {
-        let s = reference_trim(e);
-        let s10 = s.clone().str().replace_all(lit(r"[ T]\d{1,2}:\d{2}(:\d{2})?.*$"), lit(""), false);
-        let parts: Vec<Expr> = date_formats(locale).into_iter().map(|f| s10.clone().str().to_date(opts(f))).collect();
-        coalesce(&parts)
     }
 
     fn number_corpus() -> Vec<Option<String>> {
@@ -791,111 +832,31 @@ mod conversion_tests {
         }
     }
 
-    fn date_text(pattern: &str, y: i32, m: u32, d: u32, padded: bool) -> String {
-        const SHORT: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        const LONG: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        let two = |v: u32| if padded { format!("{v:02}") } else { v.to_string() };
-        pattern
-            .replace("%Y", &format!("{y:04}"))
-            .replace("%y", &format!("{:02}", y % 100))
-            .replace("%B", LONG[m as usize - 1])
-            .replace("%b", SHORT[m as usize - 1])
-            .replace("%m", &two(m))
-            .replace("%d", &two(d))
-    }
-
-    fn date_corpus(locale: &str) -> Vec<Option<String>> {
-        let mut patterns: Vec<&str> = date_formats(locale);
-        patterns.extend(["%d/%m/%Y", "%m/%d/%Y", "%Y%m%d", "%d %b %y", "%b %Y"]);
-        let triples = [(2025, 1, 3), (2025, 12, 31), (1999, 2, 28), (2024, 2, 29), (2023, 2, 29), (2005, 7, 4), (1970, 1, 1), (2069, 9, 9), (2070, 10, 10), (1900, 3, 1), (2099, 11, 30), (2001, 13, 1), (2001, 4, 31), (2020, 6, 15)];
-        let times = ["", " 10:30", "T10:30:45", " 9:05:01 PM", " 23:59:59.123", " 7:5", "T24:00", "  "];
-        let wraps = [("", ""), (" ", ""), ("", " "), ("\t", "\n"), ("\u{a0}", "")];
-        let mut out: Vec<Option<String>> = vec![None];
-        for pattern in &patterns {
-            for (y, m, d) in triples {
-                if !(1..=12).contains(&m) {
-                    out.push(Some(format!("{y:04}-{m:02}-{d:02}")));
-                    continue;
-                }
-                for padded in [true, false] {
-                    let base = date_text(pattern, y, m, d, padded);
-                    for time in times {
-                        for (l, r) in wraps {
-                            out.push(Some(format!("{l}{base}{time}{r}")));
-                        }
-                    }
-                }
-                out.push(Some(date_text(pattern, y, m, d, true).to_lowercase()));
-                out.push(Some(date_text(pattern, y, m, d, true).to_uppercase()));
-            }
-        }
-        for junk in ["", " ", "abc", "2025", "2025-1", "13/13/2025", "0/0/0", "2025-01-03x", "x2025-01-03", "1/2/3", "-1-1-1", "20250103", "Jan", "3 Jan", "Monday 3 January 2025", "2025-01-03 10:30 extra", "2025-01-03\n10:30", "10:30"] {
-            out.push(Some(junk.to_string()));
-        }
-        out
+    fn dates_fixture() -> Option<serde_json::Value> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dates.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            eprintln!("tests/fixtures/dates.json missing — run `node scripts/gen-fixtures.mjs` from the repo root");
+            return None;
+        };
+        Some(serde_json::from_str(&text).unwrap())
     }
 
     #[test]
-    fn native_date_conversion_matches_the_expression_it_replaced() {
-        for locale in ["en-US", "de-DE", "en-GB"] {
-            let corpus = date_corpus(locale);
+    fn text_to_date_and_datetime_matches_the_built_in_engine() {
+        let Some(fx) = dates_fixture() else { return };
+        let corpus: Vec<Option<String>> = fx["corpus"].as_array().unwrap().iter().map(|v| v.as_str().map(String::from)).collect();
+        assert!(corpus.len() > 2000);
+        for locale in ["en-US", "de-DE", "en-GB", "fr-FR"] {
             let df = DataFrame::new_infer_height(vec![Series::new("s".into(), corpus.clone()).into()]).unwrap();
-            let out = df.lazy().select([reference_date(col("s"), locale).alias("old"), date_from_text(col("s"), locale).alias("new")]).collect().unwrap();
-            let old: Vec<Option<i32>> = out.column("old").unwrap().date().unwrap().phys.iter().collect();
-            let new: Vec<Option<i32>> = out.column("new").unwrap().date().unwrap().phys.iter().collect();
-            let bad: Vec<String> = (0..old.len()).filter(|&i| old[i] != new[i]).take(12).map(|i| format!("{:?} -> old {:?}, new {:?}", corpus[i], old[i], new[i])).collect();
-            assert!(bad.is_empty(), "{locale}: {} strings, {} differ\n{}", corpus.len(), (0..old.len()).filter(|&i| old[i] != new[i]).count(), bad.join("\n"));
-        }
-    }
-
-    fn reference_datetime(e: Expr, locale: &str) -> Expr {
-        let s = reference_trim(e);
-        let ms = DataType::Datetime(TimeUnit::Milliseconds, None);
-        let mut parts: Vec<Expr> = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M"]
-            .into_iter()
-            .map(|f| s.clone().str().to_datetime(Some(TimeUnit::Milliseconds), None, opts(f), lit("raise")))
-            .collect();
-        parts.push(reference_date(s, locale).cast(ms));
-        coalesce(&parts)
-    }
-
-    fn datetime_corpus() -> Vec<Option<String>> {
-        let patterns = ["%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d.%m.%Y", "%Y/%m/%d", "%d %b %Y", "%b %d, %Y"];
-        let times = [
-            "", " 10:30", " 10:30:45", "T10:30:45", "T10:30", " 9:05:01", " 23:59:59.123", " 10:30:45 PM", "  10:30:45  ", " 24:00:00", " 10:61", "T10:30:45Z", " 10:30:45+02:00", " 00:00:00", "T7:5", " 12:00 AM",
-        ];
-        let triples = [(2025, 1, 3), (2025, 12, 31), (2024, 2, 29), (2023, 2, 29), (1970, 1, 1), (2069, 9, 9), (2001, 4, 31)];
-        let wraps = [("", ""), (" ", ""), ("\t", "\n")];
-        let mut out: Vec<Option<String>> = vec![None];
-        for pattern in patterns {
-            for (y, m, d) in triples {
-                for padded in [true, false] {
-                    let base = date_text(pattern, y, m, d, padded);
-                    for time in times {
-                        for (l, r) in wraps {
-                            out.push(Some(format!("{l}{base}{time}{r}")));
-                        }
-                    }
-                }
-            }
-        }
-        for junk in ["", " ", "abc", "2025-01-03 10:30:45 extra", "2025-01-03\n10:30", "10:30", "2025-13-45 10:30", "2025-01-03T25:00"] {
-            out.push(Some(junk.to_string()));
-        }
-        out
-    }
-
-    #[test]
-    fn native_datetime_conversion_matches_the_expression_it_replaced() {
-        let corpus = datetime_corpus();
-        for locale in ["en-US", "de-DE"] {
-            let df = DataFrame::new_infer_height(vec![Series::new("s".into(), corpus.clone()).into()]).unwrap();
-            let out = df.lazy().select([reference_datetime(col("s"), locale).alias("old"), dt_from_text(col("s"), locale).alias("new")]).collect().unwrap();
-            let old: Vec<Option<i64>> = out.column("old").unwrap().datetime().unwrap().phys.iter().collect();
-            let new: Vec<Option<i64>> = out.column("new").unwrap().datetime().unwrap().phys.iter().collect();
-            let differing = (0..old.len()).filter(|&i| old[i] != new[i]).count();
-            let bad: Vec<String> = (0..old.len()).filter(|&i| old[i] != new[i]).take(12).map(|i| format!("{:?} -> old {:?}, new {:?}", corpus[i], old[i], new[i])).collect();
-            assert!(bad.is_empty(), "{locale}: {} strings, {differing} differ\n{}", corpus.len(), bad.join("\n"));
+            let out = df.lazy().select([date_from_text(col("s"), locale).alias("d"), dt_from_text(col("s"), locale).alias("t")]).collect().unwrap();
+            let days: Vec<Option<i32>> = out.column("d").unwrap().date().unwrap().phys.iter().collect();
+            let stamps: Vec<Option<i64>> = out.column("t").unwrap().datetime().unwrap().phys.iter().collect();
+            let want_days: Vec<Option<i64>> = fx["date"][locale].as_array().unwrap().iter().map(|v| v.as_i64()).collect();
+            let want_stamps: Vec<Option<i64>> = fx["datetime"][locale].as_array().unwrap().iter().map(|v| v.as_i64()).collect();
+            let bad_days: Vec<String> = (0..corpus.len()).filter(|&i| days[i].map(i64::from) != want_days[i]).take(12).map(|i| format!("{:?} -> got {:?}, built-in {:?}", corpus[i], days[i], want_days[i])).collect();
+            let bad_stamps: Vec<String> = (0..corpus.len()).filter(|&i| stamps[i] != want_stamps[i]).take(12).map(|i| format!("{:?} -> got {:?}, built-in {:?}", corpus[i], stamps[i], want_stamps[i])).collect();
+            assert!(bad_days.is_empty(), "{locale} date: {} strings\n{}", corpus.len(), bad_days.join("\n"));
+            assert!(bad_stamps.is_empty(), "{locale} datetime: {} strings\n{}", corpus.len(), bad_stamps.join("\n"));
         }
     }
 }

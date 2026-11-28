@@ -52,10 +52,19 @@ fn parity_with_builtin_engine() {
         let mut plan = case["plan"].clone();
         rewrite_paths(&mut plan, &dir);
         let exp = &case["expected"];
+        let expects_error = case["expectError"].as_bool().unwrap_or(false);
         let r = match floe_engine::call("evaluate", &json!({ "plan": plan, "mode": case["mode"].as_str().unwrap_or("full"), "previewRows": case["previewRows"].as_u64().unwrap_or(1000) })) {
-            Ok(r) => r,
+            Ok(r) => {
+                if expects_error {
+                    failures.push(format!("{name}: expected the engine to refuse this plan so the app falls back, but it ran"));
+                    continue;
+                }
+                r
+            }
             Err(e) => {
-                failures.push(format!("{name}: engine error: {e}"));
+                if !expects_error || e.trim().is_empty() {
+                    failures.push(format!("{name}: engine error: {e}"));
+                }
                 continue;
             }
         };

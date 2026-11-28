@@ -1,4 +1,4 @@
-use crate::expr::{self, bool_from_text, date_from_text, dt_from_text, kind_of, num_from_text, parse_iso, text_of, trim, K};
+use crate::expr::{self, bool_from_text, date_from_text, display_of, dt_from_text, kind_of, num_from_text, parse_iso, text_of, trim, K};
 use crate::{fmt_any, unique_name, uniquify, Ctx, ERR_PREFIX, R, S};
 use polars::prelude::*;
 use serde_json::Value;
@@ -495,7 +495,7 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
             let keep: Vec<String> = names.iter().filter(|n| !cols.contains(n)).cloned().collect();
             let name = unique_name(&st(op, "name"), &keep.iter().cloned().collect());
             let pos = cols.iter().filter_map(|c| names.iter().position(|n| n == c)).min().unwrap_or(0).min(keep.len());
-            let e = concat_str(cols.iter().map(|c| text_of(col(c.as_str()), kind_of(s.get(c.as_str()).unwrap())).fill_null(lit(""))).collect::<Vec<_>>(), &sep, false);
+            let e = concat_str(cols.iter().map(|c| display_of(col(c.as_str()), kind_of(s.get(c.as_str()).unwrap())).fill_null(lit(""))).collect::<Vec<_>>(), &sep, false);
             let mut order = keep.clone();
             order.insert(pos, name.clone());
             Ok(select_names(lf.with_column(e.alias(name.as_str())), &with_errs(&s, &order)))
@@ -564,7 +564,7 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
                     "max" => e.max(),
                     "first" => e.first(),
                     "last" => e.last(),
-                    "concat" => text_of(e, kind_of(s.get(c.as_str()).unwrap())).drop_nulls().str().join(&st(&a, "sep"), true),
+                    "concat" => display_of(e, kind_of(s.get(c.as_str()).unwrap())).drop_nulls().str().join(&st(&a, "sep"), true),
                     o => return Err(format!("Unknown aggregation {o}")),
                 };
                 aggs.push(x.alias(name.as_str()));
@@ -581,13 +581,16 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
             let dts: HashSet<String> = values.iter().map(|v| format!("{:?}", s.get(v.as_str()).unwrap())).collect();
             let all_num = values.iter().all(|v| crate::is_num(s.get(v.as_str()).unwrap()));
             let same = dts.len() <= 1;
+            if !same && !all_num {
+                return Err("Unpivot of columns of different types keeps each cell's own type, which a Polars column cannot; the built-in engine runs it".into());
+            }
             let (var, val) = (st(op, "var"), st(op, "val"));
             let base = drop_errs(lf, &s).with_row_index("__r", None);
             let parts: Vec<LazyFrame> = values
                 .iter()
                 .enumerate()
                 .map(|(j, v)| {
-                    let ve = if same { col(v.as_str()) } else if all_num { col(v.as_str()).cast(DataType::Float64) } else { text_of(col(v.as_str()), kind_of(s.get(v.as_str()).unwrap())) };
+                    let ve = if same { col(v.as_str()) } else { col(v.as_str()).cast(DataType::Float64) };
                     let mut ex: Vec<Expr> = vec![col("__r"), lit(j as i64).alias("__j")];
                     ex.extend(ids.iter().map(|i| col(i.as_str())));
                     ex.push(lit(v.as_str()).alias(var.as_str()));
@@ -653,7 +656,7 @@ fn split(mut lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
     let dt = dtype(s, &c)?;
     let d = st(op, "delimiter");
     let tr = op["trim"].as_bool().unwrap_or(true);
-    let src = text_of(col(c.as_str()), kind_of(&dt));
+    let src = display_of(col(c.as_str()), kind_of(&dt));
     let fin = |e: Expr| if tr { trim(e) } else { e };
     let mode = st(op, "mode");
     if mode == "rows" {
@@ -707,7 +710,13 @@ fn split(mut lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
     } else if mode == "first" || mode == "last" {
         let esc = regex_escape(&d);
         let pat = if mode == "first" { format!("^(?s)(.*?){esc}(.*)$") } else { format!("^(?s)(.*){esc}(.*?)$") };
-        vec![coalesce(&[src.clone().str().extract(lit(pat.as_str()), 1), src.clone()]), src.str().extract(lit(pat.as_str()), 2)]
+        let mut count = op["count"].as_u64().unwrap_or(0) as usize;
+        if count == 0 {
+            let any = first_row_value(lf.clone(), src.clone().str().contains_literal(lit(d.as_str())).cast(DataType::Int64).max())?.unwrap_or(0);
+            count = if any > 0 { 2 } else { 1 };
+        }
+        let base = [coalesce(&[src.clone().str().extract(lit(pat.as_str()), 1), src.clone()]), src.str().extract(lit(pat.as_str()), 2)];
+        (0..count.clamp(1, 200)).map(|k| base.get(k).cloned().unwrap_or_else(|| lit(NULL).cast(DataType::String))).collect()
     } else {
         let mut count = op["count"].as_u64().unwrap_or(0) as usize;
         if count == 0 {
@@ -739,13 +748,14 @@ fn pivot(lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
     let on = st(op, "on");
     let on_dt = dtype(s, &on)?;
     let values = op["values"].as_str().map(String::from);
-    if let Some(v) = &values {
-        dtype(s, v)?;
-    }
+    let values_int = match &values {
+        Some(v) => crate::is_int(&dtype(s, v)?),
+        None => false,
+    };
     let names = visible(s);
     let index = if op["index"].is_null() { names.iter().filter(|n| **n != on && Some((*n).clone()) != values).cloned().collect() } else { strs(&op["index"]) };
     need(s, &index)?;
-    let key = text_of(col(on.as_str()), kind_of(&on_dt));
+    let key = display_of(col(on.as_str()), kind_of(&on_dt));
     let df = lf.clone().select([key.clone().unique_stable().alias("__k")]).collect().s()?;
     let keys: Vec<Option<String>> = df.column("__k").s()?.str().s()?.iter().map(|x| x.map(String::from)).collect();
     if keys.len() > 500 {
@@ -763,6 +773,7 @@ fn pivot(lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
             Some(v) => {
                 let e = col(v.as_str()).filter(cond.clone());
                 match agg.as_str() {
+                    "sum" if values_int => e.sum(),
                     "sum" => e.cast(DataType::Float64).sum(),
                     "mean" => e.cast(DataType::Float64).mean(),
                     "median" => e.cast(DataType::Float64).median(),

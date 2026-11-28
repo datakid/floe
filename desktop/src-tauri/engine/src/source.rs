@@ -360,7 +360,7 @@ pub fn write_xlsx(df: &DataFrame, path: &str, sheet: &str) -> R<()> {
     Ok(())
 }
 
-fn js_number(v: f64) -> String {
+pub(crate) fn js_number(v: f64) -> String {
     if v == 0.0 {
         return "0".into();
     }
