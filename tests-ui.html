@@ -282,6 +282,16 @@ f.addEventListener('load', async () => {
     if (/\b1 rows\b|\b1 columns\b/.test(groupPreview) || !/1 row × 1 column/.test(groupPreview)) throw new Error('the Group by preview with no keys does not read 1 row × 1 column: ' + groupPreview.slice(0, 220));
     doc.querySelector('.modal .close').click(); await sleep(150);
     console.log('E2E a count of one is singular');
+    UI().App.stepDialog('Filter', {}); await sleep(600); await settle(doc);
+    {
+      const okButton = () => doc.querySelector('.modal .modal-f .btn.primary');
+      const valueBox = doc.querySelector('.modal .grid-3 input');
+      if (!okButton().disabled || !valueBox.classList.contains('invalid')) throw new Error('a Filter condition with no value can be added');
+      valueBox.value = '100001'; valueBox.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(400);
+      if (okButton().disabled || valueBox.classList.contains('invalid')) throw new Error('a Filter condition with a value cannot be added');
+      doc.querySelector('.modal .close').click(); await sleep(150);
+    }
+    console.log('E2E a Filter condition needs its value before it can be added');
     const probe = async (width, height) => {
       frame.style.width = width + 'px'; frame.style.height = height + 'px';
       await sleep(500);

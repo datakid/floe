@@ -77,10 +77,11 @@
     let mode = k.mode || 'builder';
     const b = k.builder || { join: 'and', conds: [{ col: ctx.focusCol || (ctx.schema[0] || {}).name, op: 'eq', value: '' }] };
     const OPS = [['eq', 'equals'], ['ne', 'does not equal'], ['gt', 'greater than'], ['ge', 'greater or equal'], ['lt', 'less than'], ['le', 'less or equal'], ['contains', 'contains'], ['not_contains', 'does not contain'], ['starts', 'begins with'], ['ends', 'ends with'], ['null', 'is null'], ['not_null', 'is not null']];
+    const NEEDS_VALUE = new Set(['eq', 'ne', 'gt', 'ge', 'lt', 'le', 'contains', 'not_contains', 'starts', 'ends']);
     const join = onAny(W.select([['and', 'All conditions (AND)'], ['or', 'Any condition (OR)']], b.join), ctx.changed);
     const conds = W.rows(b.conds.filter((c) => c.op !== 'in' && c.op !== 'not_in'), (c, ch) => {
       const col = W.colSelect(ctx.schema, c.col), op = W.select(OPS, c.op), val = W.text(c.value, { placeholder: 'Value (@Param allowed in advanced mode)' });
-      const sync = () => { val.style.visibility = op.value === 'null' || op.value === 'not_null' ? 'hidden' : ''; };
+      const sync = () => { val.style.visibility = op.value === 'null' || op.value === 'not_null' ? 'hidden' : ''; val.classList.toggle('invalid', NEEDS_VALUE.has(op.value) && val.value === ''); };
       [col, op, val].forEach((x) => onAny(x, () => { sync(); ch(); }));
       sync();
       return { el: h('div.grid-3', col, op, val), get: () => ({ col: col.value, op: op.value, value: val.value, numeric: !['contains', 'not_contains', 'starts', 'ends'].includes(op.value) && ['int', 'number'].includes((ctx.schema.find((s) => s.name === col.value) || {}).type) }) };
@@ -95,7 +96,7 @@
     seg.children[1].addEventListener('click', () => { if (mode === 'builder') fx.set(PQ.Engine.builderToFormula(getBuilder())); mode = 'advanced'; show(); ctx.changed(); });
     const getBuilder = () => ({ join: join.value, conds: conds.get().filter((c) => c.col).concat(inList) });
     show();
-    return { el: h('div.col', seg, builderEl, advEl), get: () => (mode === 'builder' ? { type: 'Filter', mode: 'builder', builder: getBuilder() } : { type: 'Filter', mode: 'advanced', formula: fx.get() }), valid: () => mode === 'builder' || (fx.validation() && fx.validation().ok) };
+    return { el: h('div.col', seg, builderEl, advEl), get: () => (mode === 'builder' ? { type: 'Filter', mode: 'builder', builder: getBuilder() } : { type: 'Filter', mode: 'advanced', formula: fx.get() }), valid: () => (mode === 'builder' ? conds.get().every((c) => !NEEDS_VALUE.has(c.op) || String(c.value) !== '') : fx.validation() && fx.validation().ok) };
   };
   F.Sort = (k, ctx) => {
     const r = W.rows(k.by, (b, ch) => { const c = W.colSelect(ctx.schema, b.col), d = W.select([['asc', 'Ascending ↑'], ['desc', 'Descending ↓']], b.desc ? 'desc' : 'asc'); onAny(c, ch); onAny(d, ch); return { el: h('div.grid-2', c, d), get: () => ({ col: c.value, desc: d.value === 'desc', nullsLast: true }) }; }, () => ({ col: (ctx.schema[0] || {}).name }), 'Add sort level', ctx.changed);
