@@ -444,6 +444,8 @@ input[type='checkbox']:disabled { opacity: .45; cursor: default; }
 .modal-f .left i { display: none; }
 .live-preview { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .live-preview .lp-h { font-size: 11px; color: var(--faint); padding: 7px 10px; background: var(--panel-2); border-bottom: 1px solid var(--border); display: flex; gap: 8px; align-items: center; font-family: var(--mono); }
+.live-preview .lp-h { flex-wrap: wrap; row-gap: 2px; }
+.live-preview .lp-h > * { white-space: nowrap; }
 .live-preview .lp-h b { color: var(--text); font-weight: 600; }
 .mini-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
 .mini-table th, .mini-table td { padding: 4px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
