@@ -318,7 +318,12 @@ const writeNumberFixture = () => {
     number[locale] = pick('number');
     int[locale] = pick('int');
   }
-  writeFileSync(join(dirname(out), 'numbers.json'), JSON.stringify({ corpus, number, int }));
+  const words = ['true', 'false', 'yes', 'no', 'y', 'n', '1', '0', 'wahr', 'falsch', 'vrai', 'faux', 'oui', 'non', 't', 'f', 'on', 'off', 'si', 'ja', 'nein', '2', '-1', '1.0', '00', 'maybe', 'TRUE', 'True', 'tRuE', 'YES', 'Yes', 'N', 'FALSE', 'Wahr', 'FAUX', '\u0131', 'İ', 'ＴＲＵＥ', 'yes!', 'truee'];
+  const bools = [];
+  for (const w of words) for (const [l, r] of [['', ''], [' ', ''], ['', ' '], ['\t', '\n'], ['\u00a0', '\u00a0'], ['\ufeff', '']]) bools.push(l + w + r);
+  bools.push('', ' ', null);
+  const bool = bools.map((s) => { if (s === null) return null; const v = PQ.cast(s, 'bool', 'en-US'); return typeof v === 'boolean' ? v : null; });
+  writeFileSync(join(dirname(out), 'numbers.json'), JSON.stringify({ corpus, number, int, bools, bool }));
 };
 
 writeDateFixture();

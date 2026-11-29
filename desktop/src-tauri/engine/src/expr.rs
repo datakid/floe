@@ -34,7 +34,7 @@ pub struct Cx<'a> {
 const DAY_MS: i64 = 86_400_000;
 
 pub fn trim(e: Expr) -> Expr {
-    e.str().replace_all(lit(r"^[\s\u00a0]+|[\s\u00a0]+$"), lit(""), false)
+    e.str().replace_all(lit(r"^[\t\n\x0B\x0C\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+|[\t\n\x0B\x0C\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$"), lit(""), false)
 }
 
 pub fn dmy(locale: &str) -> bool {
@@ -836,6 +836,23 @@ mod conversion_tests {
             }
             assert!(bad.is_empty(), "{locale}: {} of {} strings differ\n{}", bad.len(), corpus.len(), bad.iter().take(25).cloned().collect::<Vec<_>>().join("\n"));
         }
+    }
+
+    #[test]
+    fn text_to_bool_matches_the_built_in_engine() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/numbers.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            eprintln!("tests/fixtures/numbers.json missing — run `node scripts/gen-fixtures.mjs` from the repo root");
+            return;
+        };
+        let fx: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let corpus: Vec<Option<String>> = fx["bools"].as_array().unwrap().iter().map(|v| v.as_str().map(String::from)).collect();
+        let df = DataFrame::new_infer_height(vec![Series::new("s".into(), corpus.clone()).into()]).unwrap();
+        let out = df.lazy().select([bool_from_text(col("s")).alias("b")]).collect().unwrap();
+        let got: Vec<Option<bool>> = out.column("b").unwrap().bool().unwrap().iter().collect();
+        let want: Vec<Option<bool>> = fx["bool"].as_array().unwrap().iter().map(|v| v.as_bool()).collect();
+        let bad: Vec<String> = (0..corpus.len()).filter(|&i| got[i] != want[i]).map(|i| format!("{:?} -> got {:?}, built-in {:?}", corpus[i], got[i], want[i])).collect();
+        assert!(bad.is_empty(), "{} of {} strings differ\n{}", bad.len(), corpus.len(), bad.iter().take(25).cloned().collect::<Vec<_>>().join("\n"));
     }
 
     #[test]
