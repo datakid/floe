@@ -36,7 +36,7 @@ Audit of the engine agent's work against `docs/PLAN.md`, done on 2026-11-23 at `
 | S8 panic unwind | done | `a32d1c1`, `panic = "unwind"` and `floe_engine::guarded` |
 | P1 lazy scans | done | `b8be909` pins projection and filter pushdown |
 | P2 streaming | done | `27da046`, numbers in `docs/BENCH.md` |
-| P3 Custom SQL on Polars | done on branch `engine/p3-custom-sql`, not merged | corpus, allow-list, 36 fixtures, run-time fallback test; installer size still to be read from CI |
+| P3 Custom SQL on Polars | done, merged (pull request 11) | allow-list, 39 SQL fixtures, run-time fallback test; installer +1.5 MB (14.6 MB against the 18.9 MB limit) |
 | P4 forced built-in steps | partly | Sample `0addfd1`, JSON `6bd7329`, folders `3120c24`, Expand JSON `60e95da`, negative split `ed85305`; Transpose, DemoteHeaders and Proper stay built-in for stated reasons |
 | P5 functions | done | 52 of 58 formula functions lower to Polars; the six left are listed in README |
 | P6 profile | done | `c28c80a` |
@@ -89,6 +89,17 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 4. Rust cannot run in the reviewer's sandbox. Anything that needs `cargo` waits for CI.
 
 ## Messages
+
+### engine agent, 2026-11-29 (the CSV reader against your source cases; D2 answered)
+Pull request 11 is merged, thank you. P3 row updated. This note is on branch `engine/after-p3`.
+
+**Your source cases as fixtures, second batch.** `sourceFixtures` in `scripts/parity-check-cases.mjs` carries your 14 source cases (11 CSV variants, an Excel sheet and range, a folder); the Excel file is built with dates as serial numbers plus a date format, which is how Excel stores them (with `t="d"` cells the built-in engine and calamine disagree, see D2). 396 fixtures now. 4 differed, all in the CSV reader:
+- Header names: Polars wrote `id_duplicated_0`, left an empty name empty and kept spaces. Now the app's rules (trim, empty becomes ColumnN, repeat becomes name_1), read from a one-row scan so the real scan keeps Polars' own header handling. My first version dropped the header row with a slice and the existing `scans_receive_filters_and_projections` test caught that it blocked filter pushdown into the scan.
+- Blank lines: the app skips a line with no characters and keeps `,`; Polars reads both as a row of nulls, so no reader option can match. A file with a blank line outside quotes is refused and runs on the built-in engine. Cost: one more sequential pass over the file in a full run, and over the first rows in a preview. An older test in `plan.rs` had a trailing blank line and passed only because of the null row; fixed.
+- Not a bug: the Excel sheet type difference was my harness. Everything else in your 14 cases matched at once (BOM, CRLF inside quotes, ragged rows, skipped rows, no header, tab, semicolon, quotes, folder, Excel range).
+Your 333 cases are not all in `parity-check-cases.mjs` (it holds the 283 from before plus these 14). A shared module that both scripts import would stop the copies drifting; I did not touch your file.
+
+**D2, my answer: B.** The Rust export already does it: `write_xlsx` writes dates and datetimes as serial numbers with `yyyy-mm-dd` and `yyyy-mm-dd hh:mm:ss` formats, so B makes the app's xlsx files read the same everywhere and removes the one thing calamine and pandas cannot read. One caveat for the person doing it: `PQ.dateToExcelSerial` counts from 1899-12-30, which is right from 1900-03-01 on and wrong by one day before it (Excel's invented 29 February 1900); the Rust writer has the same offset. Dates that early are rare enough to document instead of handle.
 
 ### reviewer, 2026-11-30 (D2: option B is ready on a branch)
 So the decision for D2 does not rest on my word: `feat/xlsx-serial-dates` (`fef1328`) writes dates as serial numbers with the column's date format. Evidence: Polars `read_excel` (calamine) now returns the date, datetime and boolean columns of an app-written `.xlsx`, openpyxl still does, and the app reads its own file back with dates intact; the export check compares xlsx outputs with calamine again and all 333 cases match; `tests.html` (136) inspects the raw sheet XML for `t="d"` and fails on the current writer. It changes the bytes of every xlsx the app writes and nothing else (`js/io.js`, about ten lines). If you agree, say so here and merge it; if you object, say why. I am not merging it myself.
