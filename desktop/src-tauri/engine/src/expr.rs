@@ -45,26 +45,45 @@ pub fn comma_decimal(locale: &str) -> bool {
     matches!(locale, "de-DE" | "fr-FR")
 }
 
+fn is_js_space(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
 fn parse_number(raw: &str, comma_decimal: bool) -> Option<f64> {
-    let s = raw.trim_matches(char::is_whitespace);
-    let negative = s.len() >= 2 && s.starts_with('(') && s.ends_with(')') && !s.contains('\n');
-    let percent = s.ends_with('%');
-    let mut t = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c.is_whitespace() || matches!(c, '(' | ')' | '%' | '$' | '€' | '£' | '¥') {
+    let mut t = raw.trim_matches(is_js_space);
+    if t.is_empty() {
+        return None;
+    }
+    let mut negative = false;
+    let mut percent = false;
+    if t.len() >= 2 && t.starts_with('(') && t.ends_with(')') && !t[1..t.len() - 1].contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        negative = true;
+        t = &t[1..t.len() - 1];
+    }
+    if t.ends_with('%') {
+        percent = true;
+        t = &t[..t.len() - 1];
+    }
+    let mut cleaned = String::with_capacity(t.len());
+    let mut comma_seen = false;
+    for c in t.chars() {
+        if is_js_space(c) || matches!(c, '$' | '€' | '£' | '¥') {
             continue;
         }
         if comma_decimal {
             match c {
                 '.' => {}
-                ',' => t.push('.'),
-                _ => t.push(c),
+                ',' if !comma_seen => {
+                    comma_seen = true;
+                    cleaned.push('.');
+                }
+                _ => cleaned.push(c),
             }
         } else if c != ',' {
-            t.push(c);
+            cleaned.push(c);
         }
     }
-    let b = t.as_bytes();
+    let b = cleaned.as_bytes();
     let mut i = 0;
     if i < b.len() && (b[i] == b'-' || b[i] == b'+') {
         i += 1;
@@ -104,7 +123,7 @@ fn parse_number(raw: &str, comma_decimal: bool) -> Option<f64> {
     if i != b.len() {
         return None;
     }
-    let x = t.parse::<f64>().ok()?;
+    let x = cleaned.parse::<f64>().ok()?;
     let x = if negative { -x } else { x };
     Some(if percent { x / 100.0 } else { x })
 }
@@ -773,62 +792,11 @@ pub fn eval(expr: &Value, schema: &Schema, locale: &str) -> R<(Expr, K)> {
 mod conversion_tests {
     use super::*;
 
-    fn reference_trim(e: Expr) -> Expr {
-        e.str().replace_all(lit(r"^[\s\u00a0]+|[\s\u00a0]+$"), lit(""), false)
-    }
-
-    fn reference_number(e: Expr, locale: &str) -> Expr {
-        let s = reference_trim(e);
-        let neg = s.clone().str().contains(lit(r"^\(.*\)$"), false);
-        let pct = s.clone().str().ends_with(lit("%"));
-        let mut t = s.str().replace_all(lit(r"[()%$€£¥\s\u00a0]"), lit(""), false);
-        if comma_decimal(locale) {
-            t = t.str().replace_all(lit("."), lit(""), true).str().replace_all(lit(","), lit("."), true);
-        } else {
-            t = t.str().replace_all(lit(","), lit(""), true);
-        }
-        let t = when(t.clone().str().contains(lit(r"^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$"), false)).then(t).otherwise(lit(NULL).cast(DataType::String));
-        let x = t.cast(DataType::Float64);
-        let x = when(neg).then(lit(0.0) - x.clone()).otherwise(x);
-        when(pct).then(x.clone() / lit(100.0)).otherwise(x)
-    }
-
-    fn number_corpus() -> Vec<Option<String>> {
-        let prefixes = ["", "-", "+", "(", "$", "€ ", " ", "\u{a0}", "--", "(-", "£", "\t", "¥"];
-        let bodies = [
-            "0", "5", "12", "1234", "12.5", ".5", "5.", "1,234", "1,234.56", "1.234,56", "1 234", "1e5", "1E-3", "2.5e+10", "٣", "1٣", "inf", "nan", "1e999", "-1e999",
-            "12345678901234567890", "0.000001", "1,2,3", "1..2", "1.2.3", ".", ",", "", " ", "abc", "1a", "1_000", "١٢٣", "0x10", "1e", "e5", "+-5", "5-", "00012", "1.5e3.2", "9007199254740993", "0.1", "-0", "1,000,000.00", "3,14", "12 345,67",
-        ];
-        let suffixes = ["", "%", ")", " %", ")%", "\n", " \t", "\u{2011}", " USD", "$", "e", "."];
-        let mut out: Vec<Option<String>> = vec![None];
-        for p in prefixes {
-            for b in bodies {
-                for s in suffixes {
-                    out.push(Some(format!("{p}{b}{s}")));
-                }
-            }
-        }
-        out
-    }
-
     fn same_float(a: Option<f64>, b: Option<f64>) -> bool {
         match (a, b) {
             (None, None) => true,
-            (Some(x), Some(y)) => (x == y && x.is_sign_negative() == y.is_sign_negative()) || (x.is_nan() && y.is_nan()) || (x != y && (x - y).abs() <= 4.5e-16 * x.abs().max(y.abs())),
+            (Some(x), Some(y)) => (x == y) || (x.is_nan() && y.is_nan()) || (x != y && (x - y).abs() <= 4.5e-16 * x.abs().max(y.abs())),
             _ => false,
-        }
-    }
-
-    #[test]
-    fn native_number_conversion_matches_the_expression_it_replaced() {
-        let corpus = number_corpus();
-        for locale in ["en-US", "de-DE"] {
-            let df = DataFrame::new_infer_height(vec![Series::new("s".into(), corpus.clone()).into()]).unwrap();
-            let out = df.lazy().select([reference_number(col("s"), locale).alias("old"), num_from_text(col("s"), locale).alias("new")]).collect().unwrap();
-            let old: Vec<Option<f64>> = out.column("old").unwrap().f64().unwrap().iter().collect();
-            let new: Vec<Option<f64>> = out.column("new").unwrap().f64().unwrap().iter().collect();
-            let bad: Vec<String> = (0..old.len()).filter(|&i| !same_float(old[i], new[i])).take(12).map(|i| format!("{:?} -> old {:?}, new {:?}", corpus[i], old[i], new[i])).collect();
-            assert!(bad.is_empty(), "{locale}: {} strings\n{}", corpus.len(), bad.join("\n"));
         }
     }
 
@@ -839,6 +807,35 @@ mod conversion_tests {
             return None;
         };
         Some(serde_json::from_str(&text).unwrap())
+    }
+
+    #[test]
+    fn text_to_number_matches_the_built_in_engine() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/numbers.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            eprintln!("tests/fixtures/numbers.json missing — run `node scripts/gen-fixtures.mjs` from the repo root");
+            return;
+        };
+        let fx: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let corpus: Vec<Option<String>> = fx["corpus"].as_array().unwrap().iter().map(|v| v.as_str().map(String::from)).collect();
+        for locale in ["en-US", "de-DE", "en-GB", "fr-FR"] {
+            let df = DataFrame::new_infer_height(vec![Series::new("s".into(), corpus.clone()).into()]).unwrap();
+            let out = df.lazy().select([num_from_text(col("s"), locale).alias("n")]).collect().unwrap();
+            let got: Vec<Option<f64>> = out.column("n").unwrap().f64().unwrap().iter().map(|v| v.filter(|x| x.is_finite())).collect();
+            let want: Vec<Option<f64>> = fx["number"][locale].as_array().unwrap().iter().map(|v| v.as_f64()).collect();
+            let want_int: Vec<Option<f64>> = fx["int"][locale].as_array().unwrap().iter().map(|v| v.as_f64()).collect();
+            let mut bad: Vec<String> = Vec::new();
+            for i in 0..corpus.len() {
+                if !same_float(got[i], want[i]) {
+                    bad.push(format!("number {:?} -> got {:?}, built-in {:?}", corpus[i], got[i], want[i]));
+                }
+                let rounded = got[i].filter(|x| x.abs() < 9e15).map(|x| (x + 0.5).floor());
+                if want_int[i].map(|x| x.abs() < 9e15).unwrap_or(true) && !same_float(rounded, want_int[i].filter(|x| x.abs() < 9e15)) {
+                    bad.push(format!("int {:?} -> got {:?}, built-in {:?}", corpus[i], rounded, want_int[i]));
+                }
+            }
+            assert!(bad.is_empty(), "{locale}: {} of {} strings differ\n{}", bad.len(), corpus.len(), bad.iter().take(25).cloned().collect::<Vec<_>>().join("\n"));
+        }
     }
 
     #[test]

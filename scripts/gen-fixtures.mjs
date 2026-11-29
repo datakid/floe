@@ -298,7 +298,31 @@ const writeDateFixture = () => {
 };
 
 mkdirSync(dirname(out), { recursive: true });
+const numberCorpus = () => {
+  const base = ['0', '7', '-7', '+7', '12', '1234', '1,234', '1.234', '1,234.5', '1.234,5', '1 234,5', '1\u00a0234,5', '1,234,567.89', '1.234.567,89', '.5', ',5', '5.', '5,', '-.5', '-,5', '1e5', '1E-3', '1e+3', '1.5e3', '1,5e3', '0x1F', '0b11', '0o7', '(12)', '(1,234.5)', '-(12)', '12%', '1.5%', '(5%)', '$12', '€ 1.234,50', '£1,000', '¥5', '12-', '--5', '1..2', '1,,2', '1.2.3', '1,2,3', 'abc', 'NaN', 'Infinity', '-Infinity', '1_000', '١٢٣', '12abc', '-0', '00012', '1e400', '-1e400', '9007199254740993', '123456789012345678901234567890', '0.1', '.1e1', '1e', 'e5', '+', '-', '.', '%', '( )', '()', '(5', '5)', '1 2', '1 2 3', '12 345,6', '12.345,6', '12,345.6', '123,456', '123.456', '1,23', '1.23', '0,5', '0.5', '1,000,000', '1.000.000', '1.000,5', '1,000.5', '2.5', '-2.5', '0.5', '-0.5', '1.5', '2,5', '-2,5', '3.4999999', '1e-7', '12e3', '1 000', '1 000.5', '- 5', '+ 5', '5 -', '5 %', '$ 5', '5 $', '$-5', '-$5', '($5)', '(5)%', '1,2,3,4', '1.2.3.4', '12,34,567', '٣', '1e1e1', '0.000001', '1234567890123', '99999999999999999999', '-99999999999999999999'];
+  const wraps = [['', ''], [' ', ''], ['', ' '], ['\t', '\n'], ['\u00a0', '\u00a0']];
+  const out = [null, ''];
+  for (const b of base) for (const [l, r] of wraps) out.push(l + b + r);
+  return out;
+};
+
+const writeNumberFixture = () => {
+  const corpus = numberCorpus();
+  const number = {}, int = {};
+  for (const locale of ['en-US', 'de-DE', 'en-GB', 'fr-FR']) {
+    const pick = (type) => corpus.map((s) => {
+      if (s === null) return null;
+      const v = PQ.cast(s, type, locale);
+      return typeof v === 'number' ? v : null;
+    });
+    number[locale] = pick('number');
+    int[locale] = pick('int');
+  }
+  writeFileSync(join(dirname(out), 'numbers.json'), JSON.stringify({ corpus, number, int }));
+};
+
 writeDateFixture();
+writeNumberFixture();
 writeFileSync(out, JSON.stringify({ version: PQ.VERSION, inputs: INPUTS, inputsHex: Object.fromEntries(Object.entries(SOURCES.binary).map(([k, v]) => [k, Buffer.from(v).toString('hex')])), fixtures }, null, 1));
 console.log('[fixtures] ' + fixtures.length + ' written, ' + refused + ' refused, ' + skipped.length + ' of the export check cases not lowered or rejected by the built-in engine → ' + out);
 if (process.env.FIXTURES_VERBOSE) skipped.forEach((x) => console.log('  skipped: ' + x));

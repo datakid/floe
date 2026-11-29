@@ -69,3 +69,16 @@ fn page_is_arrow_ipc() {
     let bytes = floe_engine::page(r["resultId"].as_str().unwrap(), 0, 10).unwrap();
     assert!(bytes.len() > 8);
 }
+
+#[test]
+fn cast_to_infinity_is_an_error_like_in_the_app() {
+    let p = csv("inf", "n\n1e5\n1e400\n-1e400\n7\n");
+    let r = run(json!({ "v": 1, "locale": "en-US", "source": { "kind": "csv", "path": p, "delimiter": ",", "header": true, "skipRows": 0 }, "ops": [
+        { "op": "cast", "onError": "error", "changes": [{ "col": "n", "type": "number", "locale": "en-US" }] }
+    ]}));
+    assert_eq!(r["quality"][0]["error"], 2);
+    let ints = run(json!({ "v": 1, "locale": "en-US", "source": { "kind": "csv", "path": csv("inf2", "n\n1e5\n1e400\n7\n"), "delimiter": ",", "header": true, "skipRows": 0 }, "ops": [
+        { "op": "cast", "onError": "error", "changes": [{ "col": "n", "type": "int", "locale": "en-US" }] }
+    ]}));
+    assert_eq!(ints["quality"][0]["error"], 1);
+}

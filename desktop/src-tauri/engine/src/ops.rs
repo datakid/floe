@@ -73,6 +73,7 @@ pub fn cast_expr(e: Expr, from: &DataType, to: &str, locale: &str) -> Expr {
                 K::Date | K::Dt | K::Null => null_of(&DataType::Float64),
                 _ => num_from_text(e.cast(DataType::String), locale),
             };
+            let x = when(x.clone().is_finite()).then(x).otherwise(null_of(&DataType::Float64));
             if to == "int" { (x + lit(0.5)).floor().cast(DataType::Int64) } else { x.cast(DataType::Float64) }
         }
         "bool" => match k {
