@@ -235,7 +235,7 @@ def main():
         size = len(raw)
         with open(os.path.join(OUT, "screenshot.png"), "wb") as handle:
             handle.write(raw)
-    record("a screenshot of the window is not blank", size > 20000, "%d bytes" % size)
+    record("the window screenshot is not one flat colour", size > 20000, "%d bytes" % size)
 
 
 try:

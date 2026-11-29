@@ -164,38 +164,16 @@ jobs:
           done
           ls -la
 
-      - name: Write release notes
+      - name: Write release notes and drop Linux packages that failed their tests
         run: |
-          {
-            if [ "$PRERELEASE" = "true" ]; then
-              echo "**Pre-alpha — for testing only.** Expect bugs."
-              echo
-            fi
-            echo "Windows installers:"
-            echo "- \`Floe_${VERSION}_x64-setup.exe\` — built-in engine (recommended)."
-            echo "- \`Floe-polars_${VERSION}_x64-setup.exe\` — adds the native Polars engine (about 10 MB larger)."
-            echo
-            echo "Builds are **not code-signed**, so Windows SmartScreen will show a warning. Choose *More info* then *Run anyway*. SHA-256 checksums are attached. There is no auto-update yet."
-            echo
-            if ls dist/*.deb > /dev/null 2>&1; then
-              echo "Linux packages (Debian and Ubuntu, 64-bit, built on Ubuntu 22.04):"
-              echo "- \`Floe_${VERSION}_amd64.deb\` — built-in engine (recommended)."
-              echo "- \`Floe-polars_${VERSION}_amd64.deb\` — adds the native Polars engine."
-              echo
-              echo "Both are the package \`floe\`, so installing one replaces the other. Install with \`sudo apt install ./Floe_${VERSION}_amd64.deb\`; apt pulls in WebKitGTK 4.1 and GTK 3."
-              echo
-              if [ -f linux-matrix/linux-test-matrix.md ]; then
-                cat linux-matrix/linux-test-matrix.md
-              else
-                echo "The Linux test table was not produced for this release, so treat the Linux packages as untested."
-              fi
-              echo
-            else
-              echo "Linux packages were not built for this release."
-              echo
-            fi
-            echo "Floe runs entirely on your PC. Files are never uploaded."
-          } > notes.md
+          python3 .github/scripts/release_notes.py \
+            --dist dist \
+            --version "$VERSION" \
+            --prerelease "$PRERELEASE" \
+            --matrix-json linux-matrix/linux-test-matrix.json \
+            --matrix-md linux-matrix/linux-test-matrix.md \
+            --out notes.md
+          ls -la dist
 
       - name: Publish release
         run: |
@@ -203,6 +181,12 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then FLAGS="--prerelease"; fi
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file notes.md
+            gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r asset; do
+              if [ ! -e "dist/$asset" ]; then
+                gh release delete-asset "$TAG" "$asset" --yes
+              fi
+            done
           else
             gh release create "$TAG" dist/* \
               --target "$GITHUB_SHA" \

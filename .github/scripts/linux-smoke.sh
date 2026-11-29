@@ -47,7 +47,7 @@ mkdir -p "$XDG" && chown tester "$XDG" && chmod 700 "$XDG"
 chmod 777 "$OUT"
 printf 'id,name,qty,price\n1,alpha,2,"1,234.50"\n2,beta,5,10\n3,gamma,7,7.25\n4,delta,3,0.5\n' > /home/tester/sample.csv
 cat > /home/tester/smoke.floe <<'JSON'
-{"name":"Smoke project","settings":{"previewRows":1000,"locale":"en-US"},"params":[],"queries":[{"id":"q1","name":"Smoke query","load":{"target":"none"},"steps":[{"id":"s0","name":"Source","kind":{"type":"Source","source":{"kind":"file","fileId":"sample.csv","fileName":"sample.csv","csv":{"delimiter":",","header":true}}}}]}]}
+{"name":"Smoke project","settings":{"previewRows":1000,"locale":"en-US"},"params":[],"queries":[{"id":"q1","name":"Smoke query","load":{"target":"none"},"steps":[{"id":"s0","name":"Source","kind":{"type":"Source","source":{"kind":"file","fileId":"project-data.csv","fileName":"project-data.csv","csv":{"delimiter":",","header":true}}}}]}]}
 JSON
 chown tester /home/tester/sample.csv /home/tester/smoke.floe
 cp /work/driver/tauri-driver /usr/local/bin/tauri-driver

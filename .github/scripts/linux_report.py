@@ -28,7 +28,20 @@ order = {"22.04": 0, "24.04": 1, "26.04": 2, "26.10": 3}
 rows.sort(key=lambda r: (order.get(r[0], 9), r[1], r[2]))
 label = {"pass": "passed", "fail": "FAILED", "not-tested": "not tested"}
 
+summary = {"legs": [], "variants": {}}
+for ubuntu, display, variant, status, reason, failed, passed, total in rows:
+    summary["legs"].append({"ubuntu": ubuntu, "display": display, "variant": variant, "status": status, "reason": reason, "failed": failed, "passed": passed, "total": total})
+    counts = summary["variants"].setdefault(variant, {"pass": 0, "fail": 0, "not_tested": 0})
+    counts[{"pass": "pass", "fail": "fail", "not-tested": "not_tested"}.get(status, "fail")] += 1
+if len(sys.argv) > 3:
+    json.dump(summary, open(sys.argv[3], "w"), indent=2)
+
 lines = ["## Linux packages: what was run", ""]
+bad = sum(1 for r in rows if r[3] == "fail")
+skipped = sum(1 for r in rows if r[3] == "not-tested")
+if bad or skipped:
+    lines.append("**Not every test leg passed:** %d of %d FAILED and %d of %d could not run (not tested). Read the Result column before installing." % (bad, len(rows), skipped, len(rows)))
+    lines.append("")
 lines.append("Each package was installed from the `.deb` into a clean Ubuntu container, started under WebDriver and driven through the same Tauri commands the app uses.")
 lines.append("")
 lines.append("| Ubuntu | Display | Package | Result | Checks | Detail |")

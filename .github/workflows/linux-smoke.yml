@@ -164,11 +164,13 @@ jobs:
 
       - name: Build the table
         run: |
-          python3 .github/scripts/linux_report.py results linux-test-matrix.md
+          python3 .github/scripts/linux_report.py results linux-test-matrix.md linux-test-matrix.json
           cat linux-test-matrix.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
           name: linux-test-matrix
-          path: linux-test-matrix.md
+          path: |
+            linux-test-matrix.md
+            linux-test-matrix.json
           retention-days: 14

@@ -39,6 +39,9 @@ jobs:
           pip install playwright
           playwright install --with-deps chromium
 
+      - name: Test the release notes and the Linux report scripts
+        run: python3 -m unittest discover -s .github/scripts -p "test_*.py"
+
       - name: Compare the exported Python script with the app
         run: |
           pip install polars fastexcel xlsxwriter openpyxl

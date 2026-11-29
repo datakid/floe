@@ -19,12 +19,7 @@ sudo apt install ./Floe_<version>_amd64.deb
 
 `.github/workflows/linux-smoke.yml` installs each package from its `.deb` into a clean `ubuntu` container and drives it with `tauri-driver` and `WebKitWebDriver`:
 
-| Ubuntu | WebKitGTK | X11 (Xvfb), built-in package | X11 (Xvfb), Polars package | Wayland (headless weston), Polars package |
-|---|---|---|---|---|
-| 22.04 | 2.50 | tested | tested | tested |
-| 24.04 | 2.52 | tested | tested | tested |
-| 26.04 | 2.52 | tested | tested | tested |
-| 26.10 | 2.52 | tested | tested | tested |
+The legs are Ubuntu 22.04, 24.04, 26.04 and 26.10, each with the built-in and the Polars package on X11 (Xvfb) and the Polars package on Wayland (headless weston). WebKitGTK is whatever each Ubuntu image provides. Which legs passed, failed or could not run is not written here: it is read from each run and printed in the release notes and in the run summary. A package with a failed leg is not attached to the release.
 
 Each leg checks that:
 
@@ -35,9 +30,9 @@ Each leg checks that:
 - the app, started with a CSV and a small `.floe` project on its command line (what a file manager does when a file is opened with it), opens the project and adds the data file,
 - a key press sent through WebDriver reaches the page: `Ctrl+,` opens the settings dialog, which only the desktop build binds,
 - the built-in engine runs the sample project inside a web worker,
-- a screenshot of the window is not blank.
+- the window screenshot is not one flat colour (it is larger than 20 kB, which rules out an empty window but not an error page).
 
-Every release run produces the table above from what actually ran. A release whose container image or packages are unavailable is listed as not tested, and the table is copied into the release notes. The table is generated, so it is the authority; this page only describes the setup.
+Every run writes a table of what actually ran (`linux_report.py`) and the release workflow copies it into the release notes. A leg whose container image or packages are unavailable is listed as not tested and the job still ends green, so read the table: a package whose legs all failed to run is attached with a warning that it was not tested. The table is generated, so it is the authority; this page only describes the setup.
 
 ## What is not tested
 
