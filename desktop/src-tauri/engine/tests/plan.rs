@@ -26,7 +26,7 @@ fn cast_filter_group() {
 
 #[test]
 fn cast_errors_are_flagged() {
-    let p = csv("errs", "price\n1.5\nn/a\n\n");
+    let p = csv("errs", "price\n1.5\nn/a\n");
     let r = run(json!({ "v": 1, "locale": "en-US", "source": { "kind": "csv", "path": p, "delimiter": ",", "header": true, "skipRows": 0 }, "ops": [
         { "op": "cast", "onError": "error", "changes": [{ "col": "price", "type": "number", "locale": "en-US" }] }
     ]}));

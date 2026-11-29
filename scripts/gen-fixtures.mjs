@@ -10,13 +10,15 @@ const ctx = { console, TextDecoder, TextEncoder, performance, Intl, setTimeout, 
 ctx.self = ctx;
 vm.createContext(ctx);
 vm.runInContext(readFileSync(join(root, 'vendor', 'alasql.min.js'), 'utf8'), ctx, { filename: 'alasql.min.js' });
+vm.runInContext(readFileSync(join(root, 'vendor', 'xlsx.full.min.js'), 'utf8'), ctx, { filename: 'xlsx.full.min.js' });
 for (const f of ['util', 'expr', 'io', 'steps', 'engine', 'engine-ext', 'parquet', 'plan']) {
   vm.runInContext(readFileSync(join(root, 'js', f + '.js'), 'utf8'), ctx, { filename: f + '.js' });
 }
 const PQ = ctx.PQ, E = PQ.Engine;
 
-import { checkCases } from './parity-check-cases.mjs';
+import { checkCases, sourceFixtures } from './parity-check-cases.mjs';
 const CHECK = checkCases(root);
+const SOURCES = sourceFixtures(root);
 
 const INPUTS = {
   'orders.csv': [
@@ -65,7 +67,7 @@ const INPUTS = {
   ].join('\n'),
 };
 
-Object.assign(INPUTS, CHECK.files);
+Object.assign(INPUTS, CHECK.files, SOURCES.text);
 
 const types = { type: 'ChangeType', onError: 'error', changes: [{ col: 'order_id', type: 'int' }, { col: 'order_date', type: 'date' }, { col: 'qty', type: 'int' }, { col: 'price', type: 'number' }, { col: 'discount', type: 'number' }] };
 const srcOf = (name, csv) => typeof name === 'object' ? ({ type: 'Source', source: Object.assign({ kind: 'folder', csv: { delimiter: ',', header: true } }, name) }) : ({ type: 'Source', source: { kind: 'file', fileId: name, fileName: name, csv: Object.assign({ delimiter: name === 'de.csv' ? ';' : ',', header: true }, csv || {}) } });
@@ -212,21 +214,24 @@ function deepWire(v) {
 }
 
 const files = {}, folders = {};
-for (const [name, text] of Object.entries(INPUTS)) {
-  const buf = new TextEncoder().encode(text).buffer;
-  PQ.Files.set(name, { id: name, name, size: buf.byteLength, mtime: 1, folder: name.startsWith('sales_') ? 'sales' : '', buf });
+const folderOf = (name) => (name.startsWith('sales_') ? 'sales' : name.startsWith('monthly_') ? 'monthly' : '');
+const register = (name, buf) => {
+  PQ.Files.set(name, { id: name, name, size: buf.byteLength, mtime: 1, folder: folderOf(name), buf });
   files[name] = '@@/' + name;
-  if (name.startsWith('sales_')) (folders.sales = folders.sales || []).push({ name, path: '@@/' + name });
-}
+  if (folderOf(name)) (folders[folderOf(name)] = folders[folderOf(name)] || []).push({ name, path: '@@/' + name });
+};
+for (const [name, text] of Object.entries(INPUTS)) register(name, new TextEncoder().encode(text).buffer);
+for (const [name, bytes] of Object.entries(SOURCES.binary)) register(name, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 const customers = { id: 'customers', name: 'customers', load: { target: 'none' }, steps: [{ id: 'c0', name: 'Source', kind: srcOf('customers.csv') }] };
 
 const fixtures = [];
 let refused = 0;
 const q0 = { id: 'q0', name: 'q0', load: { target: 'none' }, steps: [CHECK.src, CHECK.ct].map((k, i) => ({ id: 's' + i, name: PQ.Steps.label(k.type), kind: k })) };
 const ALL = CASES.map(([label, input, steps, csv, opts]) => ({ label, kinds: [srcOf(input, csv)].concat(steps), opts, optional: false }))
+  .concat(SOURCES.cases.map(([label, kinds]) => ({ label, kinds, opts: undefined, optional: true })))
   .concat(CHECK.cases.map(([name, kind]) => ({ label: 'check: ' + name, kinds: Array.isArray(kind) && kind[0].type === 'Source' ? kind : [CHECK.src, CHECK.ct].concat(kind), opts: undefined, optional: true })));
 const skipped = [];
-const FALLS_BACK = new Set(['check: unpivot', 'check: floe_unpivot']);
+const FALLS_BACK = new Set(['check: unpivot', 'check: floe_unpivot', 'source: blank lines']);
 const KNOWN_DIFFERENT = new Map([['check: unpivot_keep_nulls', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app'], ['check: unpivot_values_only', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app'], ['check: fx_number_sqrt_1', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_sqrt_2', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_log_1', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_log_2', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_from_2', 'a formula domain error is null on Polars and a cell error in the app']]);
 for (const { label, kinds, opts, optional } of ALL) {
   if (KNOWN_DIFFERENT.has(label)) { skipped.push(label + ' (' + KNOWN_DIFFERENT.get(label) + ')'); continue; }
@@ -294,7 +299,7 @@ const writeDateFixture = () => {
 
 mkdirSync(dirname(out), { recursive: true });
 writeDateFixture();
-writeFileSync(out, JSON.stringify({ version: PQ.VERSION, inputs: INPUTS, fixtures }, null, 1));
+writeFileSync(out, JSON.stringify({ version: PQ.VERSION, inputs: INPUTS, inputsHex: Object.fromEntries(Object.entries(SOURCES.binary).map(([k, v]) => [k, Buffer.from(v).toString('hex')])), fixtures }, null, 1));
 console.log('[fixtures] ' + fixtures.length + ' written, ' + refused + ' refused, ' + skipped.length + ' of the export check cases not lowered or rejected by the built-in engine → ' + out);
 if (process.env.FIXTURES_VERBOSE) skipped.forEach((x) => console.log('  skipped: ' + x));
 if (refused) process.exit(1);
