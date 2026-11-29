@@ -536,7 +536,7 @@
   }
   function moveQuery(q, d) { Store.edit('Move query', (p) => { const i = p.queries.findIndex((z) => z.id === q.id), j = i + d; if (j < 0 || j >= p.queries.length) return false; [p.queries[i], p.queries[j]] = [p.queries[j], p.queries[i]]; }); }
   async function deleteQuery(q) {
-    const users = Store.project.queries.filter((o) => o.id !== q.id && o.steps.some((s) => (s.kind.source && s.kind.source.query === q.id) || s.kind.right === q.id || (s.kind.others || []).includes(q.id)));
+    const users = Store.project.queries.filter((o) => o.id !== q.id && PQ.Steps.queryDeps(Store.project, o).includes(q.id));
     if (users.length && !(await UI.confirm('Delete ' + q.name + '?', 'These queries depend on it and will break: ' + users.map((u) => u.name).join(', ') + '. (You can undo.)', 'Delete anyway'))) return;
     Store.edit('Delete query ' + q.name, (p) => { p.queries = p.queries.filter((z) => z.id !== q.id); }, (p) => ({ activeQid: (p.queries[0] || {}).id || null, activeStep: null }));
   }

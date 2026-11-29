@@ -413,19 +413,22 @@
     return pl.concat([header, df]).rename({c: f"Column{i + 1}" for i, c in enumerate(df.columns)}).lazy()`,
   };
 
+  S.queryDeps = function (project, q) {
+    const ids = new Set(project.queries.map((o) => o.id));
+    const out = new Set();
+    q.steps.forEach((st) => {
+      const k = st.kind;
+      if (k.type === 'Source' && k.source && k.source.kind === 'query') out.add(k.source.query);
+      if (k.type === 'Merge' && k.right) out.add(k.right);
+      if (k.type === 'Append') (k.others || []).forEach((o) => out.add(o));
+      if (k.type === 'CustomSql') project.queries.forEach((o) => { if (o.id !== q.id && PQ.sqlMentions(k.sql, PQ.snake(o.name))) out.add(o.id); });
+    });
+    return [...out].filter((id) => ids.has(id));
+  };
+
   S.topo = function (project) {
     const byId = new Map(project.queries.map((q) => [q.id, q]));
-    const deps = (q) => {
-      const out = new Set();
-      q.steps.forEach((st) => {
-        const k = st.kind;
-        if (k.type === 'Source' && k.source && k.source.kind === 'query') out.add(k.source.query);
-        if (k.type === 'Merge' && k.right) out.add(k.right);
-        if (k.type === 'Append') (k.others || []).forEach((o) => out.add(o));
-        if (k.type === 'CustomSql') project.queries.forEach((o) => { if (o.id !== q.id && PQ.sqlMentions(k.sql, PQ.snake(o.name))) out.add(o.id); });
-      });
-      return [...out].filter((id) => byId.has(id));
-    };
+    const deps = (q) => S.queryDeps(project, q);
     const order = [], state = new Map();
     const visit = (id, path) => {
       if (state.get(id) === 2) return;

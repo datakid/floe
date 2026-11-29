@@ -344,6 +344,22 @@
   test('compiler: cycle detection with readable path', () => { const p = proj(); p.queries.push({ id: 'b', name: 'B', steps: [{ id: 'b1', name: 'Source', kind: { type: 'Source', source: { kind: 'query', query: 'a' } } }] }); p.queries[0].steps.push({ id: '9', name: 'M', kind: { type: 'Merge', right: 'b', on: [['x', 'x']] } }); E.setProject(p); let msg = ''; try { PQ.Steps.topo(p); } catch (e) { msg = e.message; } assert(/A → B → A|B → A → B/.test(msg), msg); });
   test('compiler: Custom SQL depends only on queries it names as whole words', () => { const p = proj(); p.queries[0].steps.push({ id: '9', name: 'SQL', kind: { type: 'CustomSql', sql: "SELECT x AS total_x FROM self WHERE label = 'a'" } }); E.setProject(p); E.clearCache(); const r = E.evaluate('a', undefined, 'preview'); assert(r.table && r.failedAt < 0, r.states.map((s) => s.error).join(' | ')); assertEq(r.table.toRows(), [[1]]); });
   test('compiler: Custom SQL still finds a query named in the text', () => { const p = proj(); p.queries.push({ id: 'b', name: 'Other', steps: [{ id: 'b1', name: 'Source', kind: { type: 'Source', source: { kind: 'blank', columns: ['k'], rows: [['9']] } } }] }); p.queries[0].steps.push({ id: '9', name: 'SQL', kind: { type: 'CustomSql', sql: 'SELECT o.k FROM self s JOIN other o ON 1 = 1 LIMIT 1' } }); E.setProject(p); E.clearCache(); assert(E.refsOf(p.queries[0].steps[4]).includes('b'), 'query other is a dependency'); });
+  test('queryDeps lists every way a query uses another', () => {
+    const p = proj();
+    const blank = { id: 'x1', name: 'Source', kind: { type: 'Source', source: { kind: 'blank', columns: ['x'], rows: [] } } };
+    p.queries.push({ id: 'b', name: 'B', steps: [{ id: 'b1', name: 'Source', kind: { type: 'Source', source: { kind: 'query', query: 'a' } } }] });
+    p.queries.push({ id: 'c', name: 'C', steps: [blank, { id: 'c2', name: 'M', kind: { type: 'Merge', right: 'a', on: [['x', 'x']] } }] });
+    p.queries.push({ id: 'd', name: 'D', steps: [blank, { id: 'd2', name: 'Ap', kind: { type: 'Append', others: ['b'] } }] });
+    p.queries.push({ id: 'e', name: 'E', steps: [blank, { id: 'e2', name: 'Q', kind: { type: 'CustomSql', sql: 'SELECT * FROM a' } }] });
+    p.queries.push({ id: 'f', name: 'F', steps: [blank, { id: 'f2', name: 'Q', kind: { type: 'CustomSql', sql: 'SELECT 1' } }] });
+    const byId = (id) => p.queries.find((q) => q.id === id);
+    assertEq(PQ.Steps.queryDeps(p, byId('b')), ['a']);
+    assertEq(PQ.Steps.queryDeps(p, byId('c')), ['a']);
+    assertEq(PQ.Steps.queryDeps(p, byId('d')), ['b']);
+    assertEq(PQ.Steps.queryDeps(p, byId('e')), ['a']);
+    assertEq(PQ.Steps.queryDeps(p, byId('f')), []);
+    assertEq(PQ.Steps.queryDeps(p, byId('a')), []);
+  });
   test('preview mode applies head(N) at the source', () => { const p = proj(); p.settings.previewRows = 2; E.setProject(p); E.clearCache(); const r = E.evaluate('a', undefined, 'preview'); assert(r.table.n === 3); });
 
   const samples = PQ.IO.makeSamples();
