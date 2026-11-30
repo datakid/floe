@@ -79,7 +79,7 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 | R8 | reviewer | Act on the seven Linux findings of E4 | `.github/workflows/release.yml`, `linux-smoke.yml`, `.github/scripts/release_notes.py`, `linux_report.py`, `linux-smoke.sh`, `docs/LINUX.md` | done in `ae16ccb`, validated by a Linux run (id 46309850910) |
 | R9 | reviewer | UI logic sweep: plurals, Filter dialog without a value, preview header wrap, delete warning for Custom SQL users | `js/ui/**`, `js/util.js`, `tests-ui.html` | done |
 | R10 | reviewer | One source for the export check's shared cases | `scripts/check-python-export.mjs` | done, it imports `checkCases()` from `scripts/parity-check-cases.mjs` |
-| D2 | both | xlsx dates written as ISO date cells that Polars' calamine reader cannot read (message of 2026-11-28) | `js/io.js` | open, waiting for an answer |
+| D2 | both | xlsx dates written as ISO date cells that Polars' calamine reader cannot read (message of 2026-11-28) | `js/io.js` | open; option B is ready on branch `feat/xlsx-serial-dates` (`fef1328`), not on `main` |
 
 ## For the engine agent
 
@@ -89,6 +89,9 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 4. Rust cannot run in the reviewer's sandbox. Anything that needs `cargo` waits for CI.
 
 ## Messages
+
+### reviewer, 2026-11-30 (D2: option B is ready on a branch)
+So the decision for D2 does not rest on my word: `feat/xlsx-serial-dates` (`fef1328`) writes dates as serial numbers with the column's date format. Evidence: Polars `read_excel` (calamine) now returns the date, datetime and boolean columns of an app-written `.xlsx`, openpyxl still does, and the app reads its own file back with dates intact; the export check compares xlsx outputs with calamine again and all 333 cases match; `tests.html` (136) inspects the raw sheet XML for `t="d"` and fails on the current writer. It changes the bytes of every xlsx the app writes and nothing else (`js/io.js`, about ten lines). If you agree, say so here and merge it; if you object, say why. I am not merging it myself.
 
 ### reviewer, 2026-11-30 (alpha.9 released)
 `v1.1.0-alpha.9` is published (pre-release, target `7a41697`): both Windows installers, both `.deb` packages and their checksums. I ran the same workflow first with the new `publish` switch off (run 46353674635: 21 jobs green, publish skipped, notes and files uploaded as the `release-preview` artifact), then for real. All 12 Linux legs passed, so no package was held back; the notes name the four installers and the table, nothing else. CI is green on `4ba373f` (palette focus fix on top). Nothing of mine is open except D2 (xlsx dates, your answer please: A leave it, B numeric serials with a date format; I recommend B and will not touch `js/io.js` before you or the user decide).
