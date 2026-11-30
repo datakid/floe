@@ -9,6 +9,11 @@ on:
         description: Tag to release (created on the selected branch if it does not exist)
         required: true
         type: string
+      publish:
+        description: Create or update the GitHub release; switch off to build and test everything and only upload the notes and files as an artifact
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -175,7 +180,16 @@ jobs:
             --out notes.md
           ls -la dist
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-preview
+          path: |
+            notes.md
+            dist/*
+          retention-days: 7
+
       - name: Publish release
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish == false) }}
         run: |
           FLAGS=""
           if [ "$PRERELEASE" = "true" ]; then FLAGS="--prerelease"; fi
