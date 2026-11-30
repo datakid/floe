@@ -510,7 +510,12 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
             } else if k == K::Null {
                 e = e.cast(DataType::String);
             }
-            Ok(lf.with_column(e.alias(name.as_str())))
+            let flag = expr::eval_errors(&op["expr"], &s, locale)?;
+            let lf = lf.with_column(e.alias(name.as_str()));
+            Ok(match flag {
+                Some(f) => lf.with_column(f.fill_null(lit(false)).alias(err_name(&name).as_str())),
+                None => lf,
+            })
         }
         "index" => {
             let name = unique_name(&st(op, "name"), &names.iter().cloned().collect());

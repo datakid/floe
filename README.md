@@ -186,7 +186,7 @@ CI builds both variants for Windows: `Floe_*` uses the built-in engine and `Floe
 
 **Polars covers:**
 - Sources: CSV (UTF-8), Parquet, Arrow IPC, Excel sheets and ranges, entered data, query references.
-- Columns: choose/remove/reorder, rename, change type (locale-aware, with per-cell error flags), split (delimiter, first, last, into rows, by positions including negative ones), merge columns, custom and conditional columns, index, duplicate.
+- Columns: choose/remove/reorder, rename, change type and custom columns (locale-aware, with per-cell error flags: a formula that divides by zero, takes the square root of a negative number, uses an input error cell or overflows gives a cell error, as in the app), split (delimiter, first, last, into rows, by positions including negative ones), merge columns, custom and conditional columns, index, duplicate.
 - Rows: filter, sort, distinct, keep duplicates, keep rows, promote headers, fill down/up.
 - Values: replace values, replace/remove/keep errors, text transforms (except Proper), round.
 - Reshaping and combining: group by (count, distinct count, sum, average, median, standard deviation, variance, mode, percentile, min, max, first, last, concatenate), unpivot, pivot, merge (all join types), append, window columns (running total, running max and min, row number, rank, dense rank, change and % change from previous, previous and next value, percent of total, moving average, rolling sum, min, max and std deviation).
@@ -208,9 +208,7 @@ Custom SQL is lowered to Polars only when `js/plan.js` can read the whole statem
 **Known differences:**
 - Polars sorts text in plain character order, while the built-in engine uses natural, accent-insensitive order. This also decides the minimum and maximum shown for text columns in the profile.
 - With Polars, per-step row counts show only for the selected step.
-- Division by zero gives null instead of a cell error.
 - A CSV file is checked for blank lines before Polars reads it: one more sequential pass over the file in a full run, and over the first rows in a preview. Header names follow the app: spaces trimmed, an empty name becomes `Column3`, a repeated name `id_1`.
-- A formula that has no result for its input (square root or logarithm of a negative number, logarithm of zero, Number.From of text that is not a number) gives null on Polars and a cell error in the app.
 - Unpivot of columns that are all numbers but of different types (whole numbers and decimals) types the value column `number` on Polars and `any` in the app. Unpivot of columns of other mixed types, which the app keeps cell by cell, runs on the built-in engine.
 - Custom SQL, where AlaSQL is the one that departs from SQL and Polars follows the standard:
   - A result with no rows keeps its columns on Polars; AlaSQL returns a table with no columns.

@@ -782,6 +782,129 @@ pub fn schema_map(schema: &Schema) -> HashMap<String, DataType> {
     schema.iter().map(|(n, d)| (n.to_string(), d.clone())).collect()
 }
 
+type ErrExpr = Option<Expr>;
+
+fn or_err(a: ErrExpr, b: ErrExpr) -> ErrExpr {
+    match (a, b) {
+        (None, x) | (x, None) => x,
+        (Some(x), Some(y)) => Some(x.or(y)),
+    }
+}
+
+fn pick_err(cond: Expr, then: ErrExpr, otherwise: ErrExpr) -> ErrExpr {
+    if then.is_none() && otherwise.is_none() {
+        return None;
+    }
+    Some(when(cond).then(then.unwrap_or(lit(false))).otherwise(otherwise.unwrap_or(lit(false))))
+}
+
+fn stop_on_null(is_null: Expr, err: ErrExpr, rest: ErrExpr) -> ErrExpr {
+    if err.is_none() && rest.is_none() {
+        return None;
+    }
+    let rest = rest.unwrap_or(lit(false));
+    Some(match err {
+        Some(e) => when(e).then(lit(true)).when(is_null).then(lit(false)).otherwise(rest),
+        None => when(is_null).then(lit(false)).otherwise(rest),
+    })
+}
+
+fn errs(n: &Value, cx: &Cx, flagged: &dyn Fn(&str) -> bool) -> R<ErrExpr> {
+    let sub = |k: &str| errs(&n[k], cx, flagged);
+    Ok(match n["k"].as_str().unwrap_or("") {
+        "col" => {
+            let name = s(n, "name");
+            if flagged(&name) {
+                Some(col(format!("{}{}", crate::ERR_PREFIX, name).as_str()).fill_null(lit(false)))
+            } else {
+                None
+            }
+        }
+        "un" => sub("a")?,
+        "if" => {
+            let (c, _) = compile(&n["c"], cx)?;
+            or_err(sub("c")?, pick_err(c.fill_null(lit(false)), sub("a")?, sub("b")?))
+        }
+        "try" => match sub("a")? {
+            None => None,
+            Some(a) => Some(when(a).then(sub("b")?.unwrap_or(lit(false))).otherwise(lit(false))),
+        },
+        "bin" => {
+            let op = s(n, "op");
+            let (ea, eb) = (sub("a")?, sub("b")?);
+            match op.as_str() {
+                "and" | "or" => {
+                    let (x, _) = compile(&n["a"], cx)?;
+                    let skip = if op == "and" { x.eq_missing(lit(false)) } else { x.eq_missing(lit(true)) };
+                    or_err(ea, eb.map(|y| skip.not().and(y)))
+                }
+                "in" => ea,
+                "/" => {
+                    let (x, kx) = compile(&n["a"], cx)?;
+                    let (y, ky) = compile(&n["b"], cx)?;
+                    let zero = x.is_not_null().and(y.clone().is_not_null()).and(num_of(y, ky, cx.locale).cast(DataType::Float64).eq(lit(0.0)));
+                    let _ = kx;
+                    or_err(or_err(ea, eb), Some(zero))
+                }
+                _ => or_err(ea, eb),
+            }
+        }
+        "call" => {
+            let f = s(n, "fn");
+            let raw = n["args"].as_array().cloned().unwrap_or_default();
+            match f.as_str() {
+                "Coalesce" | "Value.IsNull" | "Value.IsError" => None,
+                "Text.Combine" => {
+                    let mut acc: ErrExpr = None;
+                    for a in &raw {
+                        acc = or_err(acc, errs(a, cx, flagged)?);
+                    }
+                    acc
+                }
+                "List.Contains" => match raw.get(1) {
+                    Some(x) => errs(x, cx, flagged)?,
+                    None => None,
+                },
+                _ => {
+                    let mut compiled: Vec<(Expr, K)> = Vec::new();
+                    let mut arg_errs: Vec<ErrExpr> = Vec::new();
+                    for a in &raw {
+                        compiled.push(compile(a, cx)?);
+                        arg_errs.push(errs(a, cx, flagged)?);
+                    }
+                    let num = |i: usize| compiled.get(i).map(|(e, k)| num_of(e.clone(), *k, cx.locale).cast(DataType::Float64));
+                    let mut domain: ErrExpr = match f.as_str() {
+                        "Number.Sqrt" => num(0).map(|x| x.lt(lit(0.0))),
+                        "Number.Log" => num(0).map(|x| x.lt_eq(lit(0.0))),
+                        "Number.Mod" | "Number.IntegerDivide" => num(1).map(|y| y.eq(lit(0.0))),
+                        "Number.From" => compiled.first().filter(|(_, k)| matches!(k, K::Text | K::Any)).map(|(e, _)| num_from_text(e.clone().cast(DataType::String), "en-US").is_null()),
+                        "Date.From" => compiled.first().filter(|(_, k)| matches!(k, K::Text | K::Any)).map(|(e, _)| date_from_text(e.clone().cast(DataType::String), "en-US").is_null()),
+                        _ => None,
+                    };
+                    let (value, kind) = compile(n, cx)?;
+                    if kind == K::Num {
+                        let v = value.cast(DataType::Float64);
+                        domain = or_err(domain, Some(v.clone().is_infinite().or(v.is_nan())));
+                    }
+                    let mut acc = domain;
+                    for i in (0..compiled.len()).rev() {
+                        acc = stop_on_null(compiled[i].0.clone().is_null(), arg_errs[i].clone(), acc);
+                    }
+                    acc
+                }
+            }
+        }
+        _ => None,
+    })
+}
+
+pub fn eval_errors(expr: &Value, schema: &Schema, locale: &str) -> R<Option<Expr>> {
+    let types = schema_map(schema);
+    let cx = Cx { types: &types, locale };
+    let flagged = |name: &str| schema.get(format!("{}{}", crate::ERR_PREFIX, name).as_str()).is_some();
+    errs(expr, &cx, &flagged)
+}
+
 pub fn eval(expr: &Value, schema: &Schema, locale: &str) -> R<(Expr, K)> {
     let types = schema_map(schema);
     let cx = Cx { types: &types, locale };
