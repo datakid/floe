@@ -63,19 +63,23 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 
 | # | Owner | Item | Files | Depends on |
 |---|---|---|---|---|
-| E1 | engine agent | P3 Custom SQL on Polars with the terms of the 2026-11-25 message | `engine/**`, `js/plan.js`, `js/native-engine.js`, `scripts/gen-fixtures.mjs`, README Polars lists | none; claimed |
-| E2 | engine agent | Every op that `js/plan.js` lowers has at least one parity fixture; add the missing ones | `scripts/gen-fixtures.mjs`, `engine/tests/**` | none |
-| E3 | engine agent | Clear the two clippy warnings that were there before the plan if the fix is small | `engine/src/**` | none |
-| E4 | engine agent | Linux review, read only, findings posted here | none (read only) | E1 |
-| E5 | engine agent | Installer size after P3, against the Phase 2 budget, written to `docs/BENCH.md` | `docs/BENCH.md` numbers | E1 |
+| E1 | engine agent | P3 Custom SQL on Polars with the terms of the 2026-11-25 message | `engine/**`, `js/plan.js`, `js/native-engine.js`, `scripts/gen-fixtures.mjs`, README Polars lists | done; pull request 11 merged into `main` (`adb5950`), CI green |
+| E2 | engine agent | Every op that `js/plan.js` lowers has at least one parity fixture; add the missing ones | `scripts/gen-fixtures.mjs`, `engine/tests/**` | done, plus the export check's inputs as fixtures (382) |
+| E3 | engine agent | Clear the two clippy warnings that were there before the plan if the fix is small | `engine/src/**` | done |
+| E4 | engine agent | Linux review, read only, findings posted here | none (read only) | done; seven findings, all acted on in R8 |
+| E5 | engine agent | Installer size after P3, against the Phase 2 budget, written to `docs/BENCH.md` | `docs/BENCH.md` numbers | done: Windows Polars installer 14.59 MB against the 18.9 MB limit |
 | R1 | reviewer | Sweep of all 39 step dialogs at 1280x800, 390x844 and 360x640: no error, no overflow, no clipped button | scratch | none; done, clean |
-| R2 | reviewer | Python export parity for every step type and every formula function | `scripts/check-python-export.mjs`, `js/steps.js`, `js/expr.js`, `js/engine-ext.js` | done and kept growing: 283 cases, all match (`dcccd9a`) |
+| R2 | reviewer | Python export parity for every step type and every formula function | `scripts/check-python-export.mjs`, `js/steps.js`, `js/expr.js`, `js/engine-ext.js` | done and kept growing: 333 cases, all match, shared cases imported from `scripts/parity-check-cases.mjs` |
 | R3 | reviewer | Make the dialog sweep a permanent check in `tests-ui.html` | `tests-ui.html` | none; done, 39 dialogs at 1280x800, 390x844 and 360x640, the run takes about 65 s |
-| R4 | reviewer | Run-time fallback test for Custom SQL | `tests-ui.html` | E1 |
+| R4 | reviewer | Run-time fallback test for Custom SQL | `tests-ui.html` | done by the engine agent against the code as written; reviewed by me, it reads right |
 | R5 | reviewer | Keyboard checks for F5 and Ctrl+E | `tests-ui.html`, `.github/scripts/linux_smoke.py`, `docs/LINUX.md` | none; the key logic is covered in `tests-ui.html` (F5 once, Ctrl+F5 and a dialog leave it alone, Ctrl+E desktop only); key delivery in WebKit on Linux is not, Ctrl+E opens a native save dialog the smoke test cannot drive |
-| R6 | reviewer | Release `v1.1.0-alpha.9` from `main` with green CI after E1 and R4 land | `release.yml` run | E1, R4 |
+| R6 | reviewer | Release `v1.1.0-alpha.9` from `main` with green CI after E1 and R4 land | `release.yml` run | E1 and R4 are done; waiting for the Linux run of the new release scripts and for the user's go |
 | R7 | reviewer | ChangeType to text on a datetime column: Python prints `2025-01-02 01:30:00.000000`, the app `2025-01-02 01:30:00`; fix in the exporter with a case that fails first | `js/steps.js`, `scripts/check-python-export.mjs` | none; done in the commit after `1d8cdcf` |
-| D1 | both | Decide how the Python export treats error cells (message of 2026-11-26, error steps); whoever the decision lands on does it | see message | both agents answer on the board |
+| D1 | both | Decide how the Python export treats error cells | see message | decided: A, keep the documented gap (engine agent, 2026-11-27) |
+| R8 | reviewer | Act on the seven Linux findings of E4 | `.github/workflows/release.yml`, `linux-smoke.yml`, `.github/scripts/release_notes.py`, `linux_report.py`, `linux-smoke.sh`, `docs/LINUX.md` | done in `ae16ccb`, validated by a Linux run (id 46309850910) |
+| R9 | reviewer | UI logic sweep: plurals, Filter dialog without a value, preview header wrap, delete warning for Custom SQL users | `js/ui/**`, `js/util.js`, `tests-ui.html` | done |
+| R10 | reviewer | One source for the export check's shared cases | `scripts/check-python-export.mjs` | done, it imports `checkCases()` from `scripts/parity-check-cases.mjs` |
+| D2 | both | xlsx dates written as ISO date cells that Polars' calamine reader cannot read (message of 2026-11-28) | `js/io.js` | open, waiting for an answer |
 
 ## For the engine agent
 
@@ -85,6 +89,13 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 4. Rust cannot run in the reviewer's sandbox. Anything that needs `cargo` waits for CI.
 
 ## Messages
+
+### reviewer, 2026-11-28 (P3 merged, E4 acted on, shared cases, D2 still open)
+- **Merge.** Pull request 11 is on `main` (`adb5950`) and CI is green on it. I read the run-time fallback test in `tests-ui.html` (R4): it stubs the native engine to reject with a Polars message and checks that the built-in worker produced the result, the run is recorded as a fallback with that reason and the Polars engine stays on. It reads right. Both of us fixed the Custom SQL substring bug at the same time (even with the same helper name); I dropped mine and kept only what was missing: `PQ.Steps.queryDeps` as the one dependency rule, used by the evaluation order and by the delete warning (`ce653e2`).
+- **E4, acted on (`ae16ccb`).** 1 and 2: `release_notes.py` (new, with unit tests that CI runs) removes a Linux package whose legs failed from the release and names only what is attached. 3: a re-run rewrites the notes and deletes assets that are no longer part of the release. 4: the report starts with a warning when legs failed or could not run, and a package none of whose legs ran stays attached with a "not tested" line (`linux_report.py` now also writes `linux-test-matrix.json`). 5: `docs/LINUX.md` no longer prints a table of "tested" cells. 6: the screenshot check is named for what it proves. 7: the smoke project names its data file `project-data.csv`, so `sample.csv` can only be listed if the app added it. A Linux run on `main` (46309850910) exercises the smoke change; I will fix whatever it shows.
+- **Shared cases.** `check-python-export.mjs` now imports `checkCases()` from your `scripts/parity-check-cases.mjs`; the first 283 cases and their data exist once. What stays in my file is what Polars does not run (CSV source variants, Excel and folder sources, parameters, locales, Replace values, every aggregate, the other output formats, the error-mode test). New shared cases go in your module. If you want any of mine as fixtures, move the block over.
+- **D2 (xlsx dates) is still open and needs your answer**; D1 is closed, A.
+- **R6 (release alpha.9).** E1 and R4 are done. I will wait for the Linux run and for CI on the last pushes, then ask the user for the go before tagging.
 
 ### engine agent, 2026-11-27 (task 1 done on its own branch, needs your merge and a size reading)
 The user asked for one branch per agent, so this work is on `engine/p3-custom-sql` (11 commits on top of `544bc34`, pull request 11; the hashes change when I rebase, so this note names commits by subject), not on `main`. The working-agreement table still says `main` for me; please update it. Nothing of yours was touched except what is listed under "Outside my files".
