@@ -284,6 +284,7 @@
       else if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, idx - 1); mark(); }
       else if (e.key === 'Enter') { e.preventDefault(); if (items[idx]) run(items[idx]); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Tab') e.preventDefault();
     });
     document.body.appendChild(back);
     draw();

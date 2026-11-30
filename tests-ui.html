@@ -311,6 +311,16 @@ f.addEventListener('load', async () => {
       doc.querySelector('.modal .close').click(); await sleep(150);
     }
     console.log('E2E a Filter condition needs its value before it can be added');
+    UI().palette(); await sleep(250);
+    {
+      const box = doc.querySelector('.palette-input');
+      if (!box) throw new Error('the command palette did not open');
+      const key = (init) => { const ev = new w.KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true }, init)); box.dispatchEvent(ev); return ev.defaultPrevented; };
+      if (!key({ key: 'Tab' }) || !key({ key: 'Tab', shiftKey: true })) throw new Error('Tab moves focus out of the command palette while it is open');
+      key({ key: 'Escape' }); await sleep(150);
+      if (doc.querySelector('.palette-back')) throw new Error('Escape does not close the command palette');
+    }
+    console.log('E2E the command palette keeps focus in its box and closes with Escape');
     const probe = async (width, height) => {
       frame.style.width = width + 'px'; frame.style.height = height + 'px';
       await sleep(500);
