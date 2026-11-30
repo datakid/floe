@@ -377,6 +377,16 @@
   test('Excel: native dates & booleans', () => { const t = PQ.IO.readExcel(rec, { type: 'sheet', name: 'Daily' }, {}, 5); assert(t.data[0][1] instanceof Date, 'date'); assertEq(typeof t.data[3][1], 'boolean'); });
   test('Excel: combine sheets by pattern (diagonal + _sheet)', () => { const t = PQ.IO.readExcel(rec, { type: 'sheets', pattern: 'Sales*' }, {}); assertEq(t.names, ['_sheet', 'Region', 'Units', 'Revenue', 'Returns']); assertEq(t.n, 12); });
   test('CSV sniffing: semicolon + decimal comma', () => { const s = samples.find((x) => x.name === 'sales_2026-06.csv'); const sn = PQ.IO.sniffCSV(s.text); assertEq([sn.delimiter, sn.locale, sn.header], [';', 'de-DE', true]); });
+  test('Excel writer stores dates as serial numbers with a date format', () => {
+    const t = T.fromRows(['d', 'ts'], [[new Date(Date.UTC(2025, 0, 2)), new Date(Date.UTC(2025, 0, 2, 1, 30))], [null, new Date(Date.UTC(2025, 0, 3))]], ['date', 'datetime']);
+    const wb = XLSX.read(new Uint8Array(PQ.IO.toXLSX(t, 'T')), { type: 'array', cellDates: false, cellNF: true, bookFiles: true });
+    const file = wb.files['xl/worksheets/sheet1.xml'];
+    const xml = new TextDecoder().decode(file.content instanceof Uint8Array ? file.content : Uint8Array.from(file.content));
+    assert(!/ t="d"/.test(xml), 'a date was written as an ISO date cell, which Polars and other readers show as empty');
+    assert(/<c r="A2"[^>]*><v>45659<\/v>/.test(xml), 'A2 is not the serial number 45659: ' + xml.slice(xml.indexOf('<sheetData'), xml.indexOf('<sheetData') + 300));
+    assertEq(wb.Sheets.T.A2.z, 'yyyy-mm-dd');
+    assertEq(wb.Sheets.T.B2.z, 'yyyy-mm-dd hh:mm:ss');
+  });
   test('Excel writer round-trip', () => { const buf = PQ.IO.toXLSX(tbl(), 'T'); const wb = XLSX.read(new Uint8Array(buf), { type: 'array' }); assertEq(XLSX.utils.sheet_to_json(wb.Sheets.T, { header: 1 })[1], [1, 'Ana', 'EU', 100]); });
 
   test('python export: rounding keeps the app half-up rule and an integer result for 0 digits', () => {

@@ -6,7 +6,7 @@ def load(path, ext):
         return pl.read_parquet(path)
     if ext == "arrow":
         return pl.read_ipc(path)
-    return pl.read_excel(path, engine="openpyxl")
+    return pl.read_excel(path, engine="calamine")
 
 def norm(value):
     if value is None:

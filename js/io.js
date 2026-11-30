@@ -529,6 +529,14 @@
     if (!PQ.lib('xlsx')) throw new PQ.StepError('Excel writer (SheetJS) failed to load — reload the app');
     const aoa = [t.names].concat(t.toRows().map((row) => row.map((v) => (v instanceof CellError ? '#ERROR' : v instanceof Date ? v : v))));
     const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true, dateNF: 'yyyy-mm-dd' });
+    Object.keys(ws).forEach((key) => {
+      const cell = ws[key];
+      if (key[0] === '!' || !cell || cell.t !== 'd' || !(cell.v instanceof Date)) return;
+      const days = (cell.v.getTime() - Date.UTC(1899, 11, 30)) / 86400000;
+      cell.t = 'n';
+      cell.v = days < 60 ? days - 1 : days;
+      cell.z = 'yyyy-mm-dd hh:mm:ss';
+    });
     ws['!autofilter'] = { ref: ws['!ref'] };
     ws['!cols'] = t.names.map((n, i) => {
       let w = String(n).length;
