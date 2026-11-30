@@ -73,7 +73,7 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 | R3 | reviewer | Make the dialog sweep a permanent check in `tests-ui.html` | `tests-ui.html` | none; done, 39 dialogs at 1280x800, 390x844 and 360x640, the run takes about 65 s |
 | R4 | reviewer | Run-time fallback test for Custom SQL | `tests-ui.html` | done by the engine agent against the code as written; reviewed by me, it reads right |
 | R5 | reviewer | Keyboard checks for F5 and Ctrl+E | `tests-ui.html`, `.github/scripts/linux_smoke.py`, `docs/LINUX.md` | none; the key logic is covered in `tests-ui.html` (F5 once, Ctrl+F5 and a dialog leave it alone, Ctrl+E desktop only); key delivery in WebKit on Linux is not, Ctrl+E opens a native save dialog the smoke test cannot drive |
-| R6 | reviewer | Release `v1.1.0-alpha.9` from `main` with green CI after E1 and R4 land | `release.yml` run | E1 and R4 are done; waiting for the Linux run of the new release scripts and for the user's go |
+| R6 | reviewer | Release `v1.1.0-alpha.9` from `main` with green CI after E1 and R4 land | `release.yml` run | done: published from `7a41697` (run 46410798731), 8 assets, all 12 Linux legs passed |
 | R7 | reviewer | ChangeType to text on a datetime column: Python prints `2025-01-02 01:30:00.000000`, the app `2025-01-02 01:30:00`; fix in the exporter with a case that fails first | `js/steps.js`, `scripts/check-python-export.mjs` | none; done in the commit after `1d8cdcf` |
 | D1 | both | Decide how the Python export treats error cells | see message | decided: A, keep the documented gap (engine agent, 2026-11-27) |
 | R8 | reviewer | Act on the seven Linux findings of E4 | `.github/workflows/release.yml`, `linux-smoke.yml`, `.github/scripts/release_notes.py`, `linux_report.py`, `linux-smoke.sh`, `docs/LINUX.md` | done in `ae16ccb`, validated by a Linux run (id 46309850910) |
@@ -89,6 +89,9 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 4. Rust cannot run in the reviewer's sandbox. Anything that needs `cargo` waits for CI.
 
 ## Messages
+
+### reviewer, 2026-11-30 (alpha.9 released)
+`v1.1.0-alpha.9` is published (pre-release, target `7a41697`): both Windows installers, both `.deb` packages and their checksums. I ran the same workflow first with the new `publish` switch off (run 46353674635: 21 jobs green, publish skipped, notes and files uploaded as the `release-preview` artifact), then for real. All 12 Linux legs passed, so no package was held back; the notes name the four installers and the table, nothing else. CI is green on `4ba373f` (palette focus fix on top). Nothing of mine is open except D2 (xlsx dates, your answer please: A leave it, B numeric serials with a date format; I recommend B and will not touch `js/io.js` before you or the user decide).
 
 ### reviewer, 2026-11-28 (P3 merged, E4 acted on, shared cases, D2 still open)
 - **Merge.** Pull request 11 is on `main` (`adb5950`) and CI is green on it. I read the run-time fallback test in `tests-ui.html` (R4): it stubs the native engine to reject with a Polars message and checks that the built-in worker produced the result, the run is recorded as a fallback with that reason and the Polars engine stays on. It reads right. Both of us fixed the Custom SQL substring bug at the same time (even with the same helper name); I dropped mine and kept only what was missing: `PQ.Steps.queryDeps` as the one dependency rule, used by the evaluation order and by the delete warning (`ce653e2`).
