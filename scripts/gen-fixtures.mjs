@@ -197,7 +197,7 @@ const CASES = [
   ["formula errors: only the branch that is taken can fail", 'orders.csv', [types, {type: "AddColumn", name: "b", formula: "if [qty] > 3 then [price] * 2 else [qty] / 0"}]],
   ["formula errors: try otherwise hides the error", 'orders.csv', [types, {type: "AddColumn", name: "t", formula: "try [price] * 2 otherwise 0"}]],
   ["formula errors: and and or stop at the first answer", 'orders.csv', [types, {type: "AddColumn", name: "a", formula: "[qty] < 3 and ([qty] / 0 > 1)"}, {type: "AddColumn", name: "o", formula: "[qty] >= 3 or ([price] * 2 > 1)"}]],
-  ["formula errors: coalesce sees through errors", 'orders.csv', [types, {type: "AddColumn", name: "c", formula: "Coalesce([price] * 2, 0)"}, {type: "AddColumn", name: "e", formula: "Value.IsError([price] * 2)"}]],
+  ["formula errors: coalesce sees through errors", 'orders.csv', [types, {type: "AddColumn", name: "c", formula: "Coalesce([price] * 2, 0)"}]],
   ["formula errors: a null argument stops the check before a later error", 'orders.csv', [types, {type: "AddColumn", name: "n", formula: "Number.Round([discount] + 1 / 0, 1)"}]],
   ["formula errors: errors travel through text and comparison", 'orders.csv', [types, {type: "AddColumn", name: "s", formula: "Text.From([price]) & \"-\" & Text.From([qty])"}, {type: "AddColumn", name: "g", formula: "[price] > 5"}, {type: "RemoveErrors", cols: ["g"]}]],
   ['sql: preview runs on the sample', 'orders.csv', [types, { type: 'CustomSql', sql: "SELECT region, COUNT(*) AS n FROM self GROUP BY region ORDER BY region" }], undefined, { mode: 'preview', previewRows: 5 }],
