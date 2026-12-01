@@ -82,3 +82,21 @@ fn cast_to_infinity_is_an_error_like_in_the_app() {
     ]}));
     assert_eq!(ints["quality"][0]["error"], 1);
 }
+
+#[test]
+fn csv_blank_lines_are_found_across_read_chunks_and_not_inside_quotes() {
+    let chunk = 1usize << 20;
+    let mut body = String::from("n\n");
+    while body.len() + 2 <= chunk {
+        body.push_str("1\n");
+    }
+    assert_eq!(body.len(), chunk);
+    body.push_str("\n2\n");
+    let split = csv("blank_split", &body);
+    let plan = |p: &str| json!({ "v": 1, "locale": "en-US", "source": { "kind": "csv", "path": p, "delimiter": ",", "header": true, "skipRows": 0 }, "ops": [] });
+    let e = floe_engine::call("evaluate", &json!({ "plan": plan(&split), "mode": "full", "previewRows": 1000 })).expect_err("a blank line on a chunk boundary");
+    assert!(e.contains("blank lines"), "{e}");
+    let quoted = csv("blank_quoted", "a,b\n1,\"x\n\ny\"\n2,z\n");
+    let r = floe_engine::call("evaluate", &json!({ "plan": plan(&quoted), "mode": "full", "previewRows": 1000 })).unwrap();
+    assert_eq!(r["n"], 2);
+}

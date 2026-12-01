@@ -19,7 +19,41 @@ pub fn limit(lf: LazyFrame, cx: &mut Ctx) -> R<LazyFrame> {
     }
 }
 
+fn may_have_blank_line(path: &str) -> bool {
+    use std::io::Read;
+    const CHUNK: usize = 1 << 20;
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut buf = vec![0u8; CHUNK + 2];
+    let mut carry = 0usize;
+    let mut first = true;
+    loop {
+        let n = match f.read(&mut buf[carry..carry + CHUNK]) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => n,
+        };
+        let end = carry + n;
+        let chunk = &buf[..end];
+        if first && (chunk[0] == b'\n' || chunk[0] == b'\r') {
+            return true;
+        }
+        first = false;
+        if memchr::memmem::find(chunk, b"\n\n").is_some() || memchr::memmem::find(chunk, b"\n\r").is_some() {
+            return true;
+        }
+        let keep = end.min(2);
+        buf.copy_within(end - keep..end, 0);
+        carry = keep;
+    }
+}
+
 fn has_blank_line(path: &str, lines: Option<usize>) -> bool {
+    if lines.is_none() && !may_have_blank_line(path) {
+        return false;
+    }
+    exact_blank_line(path, lines)
+}
+
+fn exact_blank_line(path: &str, lines: Option<usize>) -> bool {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(path) else { return false };
     let mut buf = vec![0u8; 1 << 20];
