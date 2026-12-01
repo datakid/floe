@@ -45,6 +45,11 @@ fn parity_with_builtin_engine() {
     for (name, text) in fx["inputs"].as_object().unwrap() {
         std::fs::write(dir.join(name), text.as_str().unwrap()).unwrap();
     }
+    for (name, hex) in fx["inputsHex"].as_object().into_iter().flatten() {
+        let hex = hex.as_str().unwrap();
+        let bytes: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
     let dir = dir.to_string_lossy().replace('\\', "/");
     let mut failures = Vec::new();
     for case in fx["fixtures"].as_array().unwrap() {

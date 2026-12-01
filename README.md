@@ -27,7 +27,7 @@
   node scripts/floe.mjs plan project.floe --query <name>
   ```
   Exit codes: 0 ok · 1 query failed · 2 usage · 3 input missing. `npm link` installs it as `floe`.
-- Tests: 135 golden tests in `tests.html`, the UI end-to-end test in `tests-ui.html`, the release-script unit tests in `.github/scripts/test_release_notes.py`, and the Rust tests in `engine/tests` (`plan.rs`, `ops.rs`, `sql.rs`, `cancel.rs` and `parity.rs`, which runs the 382 fixtures from `scripts/gen-fixtures.mjs` against the built-in engine and compares every column's profile and distinct values). `npm run test:engine` in `desktop` runs the Rust tests and prints their count.
+- Tests: 135 golden tests in `tests.html`, the UI end-to-end test in `tests-ui.html`, the release-script unit tests in `.github/scripts/test_release_notes.py`, and the Rust tests in `engine/tests` (`plan.rs`, `ops.rs`, `sql.rs`, `cancel.rs` and `parity.rs`, which runs the 416 fixtures from `scripts/gen-fixtures.mjs` against the built-in engine and compares every column's profile and distinct values). `npm run test:engine` in `desktop` runs the Rust tests and prints their count.
 
 ## What's new in 1.1
 - **Engine indicator** in the status bar: `● Built-in · 42 ms · Sample 1,000`. Click it (or press Enter on it) for engine, location, last run, data scope and, on desktop, why that engine ran. The dot shows idle, busy, starting or error. On phones it shrinks to the dot and engine name.
@@ -186,7 +186,7 @@ CI builds both variants for Windows: `Floe_*` uses the built-in engine and `Floe
 
 **Polars covers:**
 - Sources: CSV (UTF-8), Parquet, Arrow IPC, Excel sheets and ranges, entered data, query references.
-- Columns: choose/remove/reorder, rename, change type (locale-aware, with per-cell error flags), split (delimiter, first, last, into rows, by positions including negative ones), merge columns, custom and conditional columns, index, duplicate.
+- Columns: choose/remove/reorder, rename, change type and custom columns (locale-aware, with per-cell error flags: a formula that divides by zero, takes the square root of a negative number, uses an input error cell or overflows gives a cell error, as in the app), split (delimiter, first, last, into rows, by positions including negative ones), merge columns, custom and conditional columns, index, duplicate.
 - Rows: filter, sort, distinct, keep duplicates, keep rows, promote headers, fill down/up.
 - Values: replace values, replace/remove/keep errors, text transforms (except Proper), round.
 - Reshaping and combining: group by (count, distinct count, sum, average, median, standard deviation, variance, mode, percentile, min, max, first, last, concatenate), unpivot, pivot, merge (all join types), append, window columns (running total, running max and min, row number, rank, dense rank, change and % change from previous, previous and next value, percent of total, moving average, rolling sum, min, max and std deviation).
@@ -194,7 +194,7 @@ CI builds both variants for Windows: `Floe_*` uses the built-in engine and `Floe
 - Custom SQL, for the statements described under "Custom SQL on Polars" below; every other statement runs on the built-in engine with the reason shown.
 
 **Runs on built-in (with the reason shown):**
-- Sources: Excel tables, named ranges, multi-sheet sources, merged-cell fill, non-UTF-8 CSV, pasted files. Folders of CSV, Parquet, Arrow or JSON files run on Polars, combined in name order with the file-name column first and missing columns as null; a folder falls back if a column has different types in different files, a file already has the file-name column, or a file is an Excel workbook. JSON runs on Polars when it has the same shape the built-in reader accepts; a JSON column that mixes value types or is all null, a single object whose array property would become the rows, rows that are not objects, integer-like keys and non-UTF-8 text fall back.
+- Sources: Excel tables, named ranges, multi-sheet sources, merged-cell fill, non-UTF-8 CSV, a CSV file with blank lines (the app skips them, Polars would read them as rows of nulls), pasted files. Folders of CSV, Parquet, Arrow or JSON files run on Polars, combined in name order with the file-name column first and missing columns as null; a folder falls back if a column has different types in different files, a file already has the file-name column, or a file is an Excel workbook. JSON runs on Polars when it has the same shape the built-in reader accepts; a JSON column that mixes value types or is all null, a single object whose array property would become the rows, rows that are not objects, integer-like keys and non-UTF-8 text fall back.
 - Steps: ClusterValues, Validate, Transpose, DemoteHeaders, Proper case, and Custom SQL that is not one of the lowered shapes. Transpose and DemoteHeaders produce columns that hold values of different types, which a Polars column cannot; Expand JSON runs on Polars for object cells and falls back for arrays, invalid JSON, mixed-type or all-null fields; ClusterValues, Validate and Text.Similarity have no Polars equivalent and stay on the built-in engine.
 - Formula functions without a Polars mapping: `Text.Similarity`, `Text.Fingerprint`, `Text.RemoveDiacritics`, `Text.Proper`, `Date.From` and `Value.IsError`. Dialog previews also stay on built-in.
 
@@ -208,8 +208,7 @@ Custom SQL is lowered to Polars only when `js/plan.js` can read the whole statem
 **Known differences:**
 - Polars sorts text in plain character order, while the built-in engine uses natural, accent-insensitive order. This also decides the minimum and maximum shown for text columns in the profile.
 - With Polars, per-step row counts show only for the selected step.
-- Division by zero gives null instead of a cell error.
-- A formula that has no result for its input (square root or logarithm of a negative number, logarithm of zero, Number.From of text that is not a number) gives null on Polars and a cell error in the app.
+- A CSV file is checked for blank lines before Polars reads it: one more sequential pass over the file in a full run, and over the first rows in a preview. Header names follow the app: spaces trimmed, an empty name becomes `Column3`, a repeated name `id_1`.
 - Unpivot of columns that are all numbers but of different types (whole numbers and decimals) types the value column `number` on Polars and `any` in the app. Unpivot of columns of other mixed types, which the app keeps cell by cell, runs on the built-in engine.
 - Custom SQL, where AlaSQL is the one that departs from SQL and Polars follows the standard:
   - A result with no rows keeps its columns on Polars; AlaSQL returns a table with no columns.

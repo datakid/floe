@@ -45,6 +45,8 @@
     'C · A + merge + sort': q('C', [types, filter, { type: 'Merge', right: 'customers', how: 'left', on: [['customer_id', 'customer_id']] }, { type: 'Sort', by: [{ col: 'region' }, { col: 'unit_price', desc: true }] }]),
     'D · unpivot + pivot': q('D', [types, { type: 'SelectColumns', cols: ['order_id', 'quantity', 'unit_price'] }, { type: 'Unpivot', ids: ['order_id'], var: 'Attribute', val: 'Value' }, { type: 'Pivot', on: 'Attribute', index: ['order_id'], values: 'Value', agg: 'sum' }]),
     'E · Excel headers + types': q('E', [{ type: 'PromoteHeaders', row: 0 }, { type: 'ChangeType', onError: 'error', changes: [{ col: 'Date', type: 'date' }, { col: 'Amount', type: 'number' }, { col: 'Units', type: 'int' }] }], src('report', 'report.xlsx', { item: { type: 'sheet', name: 'Data' } })),
+    'G · custom SQL group by': q('G', [types, { type: 'CustomSql', sql: "SELECT customer_id, product_id, SUM(quantity) AS qty, AVG(unit_price) AS price, COUNT(*) AS n FROM self WHERE status = 'shipped' AND quantity > 5 GROUP BY customer_id, product_id ORDER BY customer_id, product_id" }]),
+    'H · custom SQL join + order by': q('H', [types, { type: 'CustomSql', sql: 'SELECT o.order_id, o.quantity, o.unit_price, cu.region FROM self o JOIN customers cu ON o.customer_id = cu.customer_id WHERE o.quantity > 5 ORDER BY cu.region, o.unit_price DESC' }]),
     'F · formula column + filter': q('F', [types, { type: 'AddColumn', name: 'revenue', formula: '[quantity] * [unit_price] * (1 - Coalesce([discount], 0))' }, { type: 'Filter', mode: 'advanced', formula: '[revenue] > 500' }]),
   };
   const customers = q('customers', [], src('customers', 'customers.csv', { csv: { delimiter: ',', header: true } }));

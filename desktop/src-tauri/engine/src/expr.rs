@@ -34,7 +34,7 @@ pub struct Cx<'a> {
 const DAY_MS: i64 = 86_400_000;
 
 pub fn trim(e: Expr) -> Expr {
-    e.str().replace_all(lit(r"^[\s\u00a0]+|[\s\u00a0]+$"), lit(""), false)
+    e.str().replace_all(lit(r"^[\t\n\x0B\x0C\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+|[\t\n\x0B\x0C\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$"), lit(""), false)
 }
 
 pub fn dmy(locale: &str) -> bool {
@@ -45,26 +45,45 @@ pub fn comma_decimal(locale: &str) -> bool {
     matches!(locale, "de-DE" | "fr-FR")
 }
 
+fn is_js_space(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
 fn parse_number(raw: &str, comma_decimal: bool) -> Option<f64> {
-    let s = raw.trim_matches(char::is_whitespace);
-    let negative = s.len() >= 2 && s.starts_with('(') && s.ends_with(')') && !s.contains('\n');
-    let percent = s.ends_with('%');
-    let mut t = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c.is_whitespace() || matches!(c, '(' | ')' | '%' | '$' | '€' | '£' | '¥') {
+    let mut t = raw.trim_matches(is_js_space);
+    if t.is_empty() {
+        return None;
+    }
+    let mut negative = false;
+    let mut percent = false;
+    if t.len() >= 2 && t.starts_with('(') && t.ends_with(')') && !t[1..t.len() - 1].contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        negative = true;
+        t = &t[1..t.len() - 1];
+    }
+    if t.ends_with('%') {
+        percent = true;
+        t = &t[..t.len() - 1];
+    }
+    let mut cleaned = String::with_capacity(t.len());
+    let mut comma_seen = false;
+    for c in t.chars() {
+        if is_js_space(c) || matches!(c, '$' | '€' | '£' | '¥') {
             continue;
         }
         if comma_decimal {
             match c {
                 '.' => {}
-                ',' => t.push('.'),
-                _ => t.push(c),
+                ',' if !comma_seen => {
+                    comma_seen = true;
+                    cleaned.push('.');
+                }
+                _ => cleaned.push(c),
             }
         } else if c != ',' {
-            t.push(c);
+            cleaned.push(c);
         }
     }
-    let b = t.as_bytes();
+    let b = cleaned.as_bytes();
     let mut i = 0;
     if i < b.len() && (b[i] == b'-' || b[i] == b'+') {
         i += 1;
@@ -104,7 +123,7 @@ fn parse_number(raw: &str, comma_decimal: bool) -> Option<f64> {
     if i != b.len() {
         return None;
     }
-    let x = t.parse::<f64>().ok()?;
+    let x = cleaned.parse::<f64>().ok()?;
     let x = if negative { -x } else { x };
     Some(if percent { x / 100.0 } else { x })
 }
@@ -763,6 +782,129 @@ pub fn schema_map(schema: &Schema) -> HashMap<String, DataType> {
     schema.iter().map(|(n, d)| (n.to_string(), d.clone())).collect()
 }
 
+type ErrExpr = Option<Expr>;
+
+fn or_err(a: ErrExpr, b: ErrExpr) -> ErrExpr {
+    match (a, b) {
+        (None, x) | (x, None) => x,
+        (Some(x), Some(y)) => Some(x.or(y)),
+    }
+}
+
+fn pick_err(cond: Expr, then: ErrExpr, otherwise: ErrExpr) -> ErrExpr {
+    if then.is_none() && otherwise.is_none() {
+        return None;
+    }
+    Some(when(cond).then(then.unwrap_or(lit(false))).otherwise(otherwise.unwrap_or(lit(false))))
+}
+
+fn stop_on_null(is_null: Expr, err: ErrExpr, rest: ErrExpr) -> ErrExpr {
+    if err.is_none() && rest.is_none() {
+        return None;
+    }
+    let rest = rest.unwrap_or(lit(false));
+    Some(match err {
+        Some(e) => when(e).then(lit(true)).when(is_null).then(lit(false)).otherwise(rest),
+        None => when(is_null).then(lit(false)).otherwise(rest),
+    })
+}
+
+fn errs(n: &Value, cx: &Cx, flagged: &dyn Fn(&str) -> bool) -> R<ErrExpr> {
+    let sub = |k: &str| errs(&n[k], cx, flagged);
+    Ok(match n["k"].as_str().unwrap_or("") {
+        "col" => {
+            let name = s(n, "name");
+            if flagged(&name) {
+                Some(col(format!("{}{}", crate::ERR_PREFIX, name).as_str()).fill_null(lit(false)))
+            } else {
+                None
+            }
+        }
+        "un" => sub("a")?,
+        "if" => {
+            let (c, _) = compile(&n["c"], cx)?;
+            or_err(sub("c")?, pick_err(c.fill_null(lit(false)), sub("a")?, sub("b")?))
+        }
+        "try" => match sub("a")? {
+            None => None,
+            Some(a) => Some(when(a).then(sub("b")?.unwrap_or(lit(false))).otherwise(lit(false))),
+        },
+        "bin" => {
+            let op = s(n, "op");
+            let (ea, eb) = (sub("a")?, sub("b")?);
+            match op.as_str() {
+                "and" | "or" => {
+                    let (x, _) = compile(&n["a"], cx)?;
+                    let skip = if op == "and" { x.eq_missing(lit(false)) } else { x.eq_missing(lit(true)) };
+                    or_err(ea, eb.map(|y| skip.not().and(y)))
+                }
+                "in" => ea,
+                "/" => {
+                    let (x, kx) = compile(&n["a"], cx)?;
+                    let (y, ky) = compile(&n["b"], cx)?;
+                    let zero = x.is_not_null().and(y.clone().is_not_null()).and(num_of(y, ky, cx.locale).cast(DataType::Float64).eq(lit(0.0)));
+                    let _ = kx;
+                    or_err(or_err(ea, eb), Some(zero))
+                }
+                _ => or_err(ea, eb),
+            }
+        }
+        "call" => {
+            let f = s(n, "fn");
+            let raw = n["args"].as_array().cloned().unwrap_or_default();
+            match f.as_str() {
+                "Coalesce" | "Value.IsNull" | "Value.IsError" => None,
+                "Text.Combine" => {
+                    let mut acc: ErrExpr = None;
+                    for a in &raw {
+                        acc = or_err(acc, errs(a, cx, flagged)?);
+                    }
+                    acc
+                }
+                "List.Contains" => match raw.get(1) {
+                    Some(x) => errs(x, cx, flagged)?,
+                    None => None,
+                },
+                _ => {
+                    let mut compiled: Vec<(Expr, K)> = Vec::new();
+                    let mut arg_errs: Vec<ErrExpr> = Vec::new();
+                    for a in &raw {
+                        compiled.push(compile(a, cx)?);
+                        arg_errs.push(errs(a, cx, flagged)?);
+                    }
+                    let num = |i: usize| compiled.get(i).map(|(e, k)| num_of(e.clone(), *k, cx.locale).cast(DataType::Float64));
+                    let mut domain: ErrExpr = match f.as_str() {
+                        "Number.Sqrt" => num(0).map(|x| x.lt(lit(0.0))),
+                        "Number.Log" => num(0).map(|x| x.lt_eq(lit(0.0))),
+                        "Number.Mod" | "Number.IntegerDivide" => num(1).map(|y| y.eq(lit(0.0))),
+                        "Number.From" => compiled.first().filter(|(_, k)| matches!(k, K::Text | K::Any)).map(|(e, _)| num_from_text(e.clone().cast(DataType::String), "en-US").is_null()),
+                        "Date.From" => compiled.first().filter(|(_, k)| matches!(k, K::Text | K::Any)).map(|(e, _)| date_from_text(e.clone().cast(DataType::String), "en-US").is_null()),
+                        _ => None,
+                    };
+                    let (value, kind) = compile(n, cx)?;
+                    if kind == K::Num {
+                        let v = value.cast(DataType::Float64);
+                        domain = or_err(domain, Some(v.clone().is_infinite().or(v.is_nan())));
+                    }
+                    let mut acc = domain;
+                    for i in (0..compiled.len()).rev() {
+                        acc = stop_on_null(compiled[i].0.clone().is_null(), arg_errs[i].clone(), acc);
+                    }
+                    acc
+                }
+            }
+        }
+        _ => None,
+    })
+}
+
+pub fn eval_errors(expr: &Value, schema: &Schema, locale: &str) -> R<Option<Expr>> {
+    let types = schema_map(schema);
+    let cx = Cx { types: &types, locale };
+    let flagged = |name: &str| schema.get(format!("{}{}", crate::ERR_PREFIX, name).as_str()).is_some();
+    errs(expr, &cx, &flagged)
+}
+
 pub fn eval(expr: &Value, schema: &Schema, locale: &str) -> R<(Expr, K)> {
     let types = schema_map(schema);
     let cx = Cx { types: &types, locale };
@@ -773,62 +915,11 @@ pub fn eval(expr: &Value, schema: &Schema, locale: &str) -> R<(Expr, K)> {
 mod conversion_tests {
     use super::*;
 
-    fn reference_trim(e: Expr) -> Expr {
-        e.str().replace_all(lit(r"^[\s\u00a0]+|[\s\u00a0]+$"), lit(""), false)
-    }
-
-    fn reference_number(e: Expr, locale: &str) -> Expr {
-        let s = reference_trim(e);
-        let neg = s.clone().str().contains(lit(r"^\(.*\)$"), false);
-        let pct = s.clone().str().ends_with(lit("%"));
-        let mut t = s.str().replace_all(lit(r"[()%$€£¥\s\u00a0]"), lit(""), false);
-        if comma_decimal(locale) {
-            t = t.str().replace_all(lit("."), lit(""), true).str().replace_all(lit(","), lit("."), true);
-        } else {
-            t = t.str().replace_all(lit(","), lit(""), true);
-        }
-        let t = when(t.clone().str().contains(lit(r"^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$"), false)).then(t).otherwise(lit(NULL).cast(DataType::String));
-        let x = t.cast(DataType::Float64);
-        let x = when(neg).then(lit(0.0) - x.clone()).otherwise(x);
-        when(pct).then(x.clone() / lit(100.0)).otherwise(x)
-    }
-
-    fn number_corpus() -> Vec<Option<String>> {
-        let prefixes = ["", "-", "+", "(", "$", "€ ", " ", "\u{a0}", "--", "(-", "£", "\t", "¥"];
-        let bodies = [
-            "0", "5", "12", "1234", "12.5", ".5", "5.", "1,234", "1,234.56", "1.234,56", "1 234", "1e5", "1E-3", "2.5e+10", "٣", "1٣", "inf", "nan", "1e999", "-1e999",
-            "12345678901234567890", "0.000001", "1,2,3", "1..2", "1.2.3", ".", ",", "", " ", "abc", "1a", "1_000", "١٢٣", "0x10", "1e", "e5", "+-5", "5-", "00012", "1.5e3.2", "9007199254740993", "0.1", "-0", "1,000,000.00", "3,14", "12 345,67",
-        ];
-        let suffixes = ["", "%", ")", " %", ")%", "\n", " \t", "\u{2011}", " USD", "$", "e", "."];
-        let mut out: Vec<Option<String>> = vec![None];
-        for p in prefixes {
-            for b in bodies {
-                for s in suffixes {
-                    out.push(Some(format!("{p}{b}{s}")));
-                }
-            }
-        }
-        out
-    }
-
     fn same_float(a: Option<f64>, b: Option<f64>) -> bool {
         match (a, b) {
             (None, None) => true,
-            (Some(x), Some(y)) => (x == y && x.is_sign_negative() == y.is_sign_negative()) || (x.is_nan() && y.is_nan()) || (x != y && (x - y).abs() <= 4.5e-16 * x.abs().max(y.abs())),
+            (Some(x), Some(y)) => (x == y) || (x.is_nan() && y.is_nan()) || (x != y && (x - y).abs() <= 4.5e-16 * x.abs().max(y.abs())),
             _ => false,
-        }
-    }
-
-    #[test]
-    fn native_number_conversion_matches_the_expression_it_replaced() {
-        let corpus = number_corpus();
-        for locale in ["en-US", "de-DE"] {
-            let df = DataFrame::new_infer_height(vec![Series::new("s".into(), corpus.clone()).into()]).unwrap();
-            let out = df.lazy().select([reference_number(col("s"), locale).alias("old"), num_from_text(col("s"), locale).alias("new")]).collect().unwrap();
-            let old: Vec<Option<f64>> = out.column("old").unwrap().f64().unwrap().iter().collect();
-            let new: Vec<Option<f64>> = out.column("new").unwrap().f64().unwrap().iter().collect();
-            let bad: Vec<String> = (0..old.len()).filter(|&i| !same_float(old[i], new[i])).take(12).map(|i| format!("{:?} -> old {:?}, new {:?}", corpus[i], old[i], new[i])).collect();
-            assert!(bad.is_empty(), "{locale}: {} strings\n{}", corpus.len(), bad.join("\n"));
         }
     }
 
@@ -839,6 +930,52 @@ mod conversion_tests {
             return None;
         };
         Some(serde_json::from_str(&text).unwrap())
+    }
+
+    #[test]
+    fn text_to_number_matches_the_built_in_engine() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/numbers.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            eprintln!("tests/fixtures/numbers.json missing — run `node scripts/gen-fixtures.mjs` from the repo root");
+            return;
+        };
+        let fx: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let corpus: Vec<Option<String>> = fx["corpus"].as_array().unwrap().iter().map(|v| v.as_str().map(String::from)).collect();
+        for locale in ["en-US", "de-DE", "en-GB", "fr-FR"] {
+            let df = DataFrame::new_infer_height(vec![Series::new("s".into(), corpus.clone()).into()]).unwrap();
+            let out = df.lazy().select([num_from_text(col("s"), locale).alias("n")]).collect().unwrap();
+            let got: Vec<Option<f64>> = out.column("n").unwrap().f64().unwrap().iter().map(|v| v.filter(|x| x.is_finite())).collect();
+            let want: Vec<Option<f64>> = fx["number"][locale].as_array().unwrap().iter().map(|v| v.as_f64()).collect();
+            let want_int: Vec<Option<f64>> = fx["int"][locale].as_array().unwrap().iter().map(|v| v.as_f64()).collect();
+            let mut bad: Vec<String> = Vec::new();
+            for i in 0..corpus.len() {
+                if !same_float(got[i], want[i]) {
+                    bad.push(format!("number {:?} -> got {:?}, built-in {:?}", corpus[i], got[i], want[i]));
+                }
+                let rounded = got[i].filter(|x| x.abs() < 9e15).map(|x| (x + 0.5).floor());
+                if want_int[i].map(|x| x.abs() < 9e15).unwrap_or(true) && !same_float(rounded, want_int[i].filter(|x| x.abs() < 9e15)) {
+                    bad.push(format!("int {:?} -> got {:?}, built-in {:?}", corpus[i], rounded, want_int[i]));
+                }
+            }
+            assert!(bad.is_empty(), "{locale}: {} of {} strings differ\n{}", bad.len(), corpus.len(), bad.iter().take(25).cloned().collect::<Vec<_>>().join("\n"));
+        }
+    }
+
+    #[test]
+    fn text_to_bool_matches_the_built_in_engine() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/numbers.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            eprintln!("tests/fixtures/numbers.json missing — run `node scripts/gen-fixtures.mjs` from the repo root");
+            return;
+        };
+        let fx: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let corpus: Vec<Option<String>> = fx["bools"].as_array().unwrap().iter().map(|v| v.as_str().map(String::from)).collect();
+        let df = DataFrame::new_infer_height(vec![Series::new("s".into(), corpus.clone()).into()]).unwrap();
+        let out = df.lazy().select([bool_from_text(col("s")).alias("b")]).collect().unwrap();
+        let got: Vec<Option<bool>> = out.column("b").unwrap().bool().unwrap().iter().collect();
+        let want: Vec<Option<bool>> = fx["bool"].as_array().unwrap().iter().map(|v| v.as_bool()).collect();
+        let bad: Vec<String> = (0..corpus.len()).filter(|&i| got[i] != want[i]).map(|i| format!("{:?} -> got {:?}, built-in {:?}", corpus[i], got[i], want[i])).collect();
+        assert!(bad.is_empty(), "{} of {} strings differ\n{}", bad.len(), corpus.len(), bad.iter().take(25).cloned().collect::<Vec<_>>().join("\n"));
     }
 
     #[test]

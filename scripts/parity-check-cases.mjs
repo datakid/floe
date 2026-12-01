@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { join } from 'node:path';
 
 export function checkCases(root) {
@@ -232,4 +233,54 @@ export function checkCases(root) {
   }
   C.push(...formulaCases);
   return { files, cases: C, src, ct, messySrc, jsonSrc };
+}
+
+export function sourceFixtures(root) {
+  const text = {
+    's_semicolon.csv': 'id;name;note\n1;alpha;"x;y"\n2;beta;plain\n',
+    's_tab.tsv': 'id\tname\n1\ta b\n2\tc d\n',
+    's_noheader.csv': '1,alpha\n2,beta\n',
+    's_skip.csv': 'junk line one\nanother junk\nid,name\n1,alpha\n2,beta\n',
+    's_bom.csv': '\ufeffid,name\n1,alpha\n2,beta\n',
+    's_crlf.csv': 'id,name\r\n1,alpha\r\n2,"be\r\nta"\r\n3,gamma\r\n',
+    's_quotes.csv': 'id,name\n1,"say ""hi"""\n2,"a,b"\n3,\n',
+    's_ragged.csv': 'id,name,x\n1,alpha\n2,beta,9\n3,gamma,7\n',
+    's_dupe_header.csv': 'id,id,\n1,2,3\n4,5,6\n',
+    's_blank_lines.csv': 'id,name\n\n1,alpha\n\n2,beta\n\n',
+    's_spaces.csv': 'id , name\n 1 , alpha \n2,  beta\n',
+    'monthly_a.csv': 'id,name\n1,alpha\n2,beta\n',
+    'monthly_b.csv': 'id,name,extra\n3,gamma,x\n',
+    'monthly_ignore.txt': 'nothing',
+  };
+  const sandbox = { self: {} };
+  sandbox.self = sandbox;
+  vm.runInNewContext(readFileSync(join(root, 'vendor', 'xlsx.full.min.js'), 'utf8'), sandbox);
+  const XLSX = sandbox.XLSX;
+  const book = XLSX.utils.book_new();
+  const serial = (d) => (Date.UTC(2025, 0, d) - Date.UTC(1899, 11, 30)) / 86400000;
+  const data = XLSX.utils.aoa_to_sheet([['id', 'name', 'val', 'price', 'day', 'ok'], [1, 'alpha', 10, 1.5, serial(5), true], [2, 'beta', null, 2, serial(6), false], [3, null, 30, 3.25, null, true], [4, 'delta', 40, null, serial(8), null]]);
+  ['E2', 'E3', 'E5'].forEach((a) => { data[a].z = 'yyyy-mm-dd'; });
+  XLSX.utils.book_append_sheet(book, data, 'Data');
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['id', 'name'], [10, 'x'], [11, 'y']]), 'Other');
+  const binary = { 'x.xlsx': new Uint8Array(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })) };
+  const csv = (file, options) => ({ type: 'Source', source: { kind: 'file', fileId: file, fileName: file, csv: Object.assign({ delimiter: ',', header: true }, options || {}) } });
+  const excel = (item) => ({ type: 'Source', source: { kind: 'file', fileId: 'x.xlsx', fileName: 'x.xlsx', format: 'excel', item } });
+  const folder = { type: 'Source', source: { kind: 'folder', folder: 'monthly', pattern: 'monthly_*.csv', format: 'csv', csv: { delimiter: ',' }, fileColumn: 'Source.Name' } };
+  const cases = [
+    ['source: semicolon', [csv('s_semicolon.csv', { delimiter: ';' })]],
+    ['source: tab', [csv('s_tab.tsv', { delimiter: '\t' })]],
+    ['source: no header row', [csv('s_noheader.csv', { header: false })]],
+    ['source: skip rows', [csv('s_skip.csv', { skipRows: 2 })]],
+    ['source: byte order mark', [csv('s_bom.csv')]],
+    ['source: CRLF and a quoted line break', [csv('s_crlf.csv')]],
+    ['source: quotes and a short last row', [csv('s_quotes.csv')]],
+    ['source: ragged rows', [csv('s_ragged.csv')]],
+    ['source: duplicate and empty header names', [csv('s_dupe_header.csv')]],
+    ['source: blank lines', [csv('s_blank_lines.csv')]],
+    ['source: spaces around names and values', [csv('s_spaces.csv')]],
+    ['source: excel sheet', [excel({ type: 'sheet', sheet: 'Data' }), { type: 'PromoteHeaders', row: 0 }]],
+    ['source: excel range', [excel({ type: 'range', sheet: 'Data', range: 'B2:D4' })]],
+    ['source: folder of csv files', [folder]],
+  ];
+  return { text, binary, cases };
 }

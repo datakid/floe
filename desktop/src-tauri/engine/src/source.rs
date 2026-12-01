@@ -19,6 +19,39 @@ pub fn limit(lf: LazyFrame, cx: &mut Ctx) -> R<LazyFrame> {
     }
 }
 
+fn has_blank_line(path: &str, lines: Option<usize>) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut buf = vec![0u8; 1 << 20];
+    let (mut in_quote, mut line_len, mut seen) = (false, 0usize, 0usize);
+    loop {
+        let n = match f.read(&mut buf) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => n,
+        };
+        for &b in &buf[..n] {
+            match b {
+                b'"' => {
+                    in_quote = !in_quote;
+                    line_len += 1;
+                }
+                b'\n' if !in_quote => {
+                    if line_len == 0 {
+                        return true;
+                    }
+                    line_len = 0;
+                    seen += 1;
+                    if lines.is_some_and(|l| seen >= l) {
+                        return false;
+                    }
+                }
+                b'\r' if !in_quote => {}
+                _ => line_len += 1,
+            }
+        }
+    }
+}
+
 fn sniff(path: &str) -> u8 {
     use std::io::Read;
     let mut buf = vec![0u8; 65536];
@@ -48,22 +81,33 @@ pub fn read(src: &Value, first: Option<&Value>, cx: &mut Ctx) -> R<(LazyFrame, b
         "csv" => {
             let d = src["delimiter"].as_str().and_then(|s| s.bytes().next()).unwrap_or_else(|| sniff(path));
             let header = src["header"].as_bool().unwrap_or(true);
-            let mut r = LazyCsvReader::new(PlRefPath::new(path))
-                .with_separator(d)
-                .with_has_header(header)
-                .with_infer_schema_length(Some(0))
-                .with_skip_rows(src["skipRows"].as_u64().unwrap_or(0) as usize)
-                .with_missing_is_null(true)
-                .with_truncate_ragged_lines(true);
+            let skip = src["skipRows"].as_u64().unwrap_or(0) as usize;
+            if has_blank_line(path, cx.preview.map(|p| p + skip + 3)) {
+                return Err(format!("{path}: the file has blank lines, which the built-in engine skips and Polars reads as empty rows"));
+            }
+            let reader = |has_header: bool| {
+                LazyCsvReader::new(PlRefPath::new(path))
+                    .with_separator(d)
+                    .with_has_header(has_header)
+                    .with_infer_schema_length(Some(0))
+                    .with_skip_rows(skip)
+                    .with_missing_is_null(true)
+                    .with_truncate_ragged_lines(true)
+            };
+            let mut r = reader(header);
             if let Some(p) = cx.preview {
                 r = r.with_n_rows(Some(p + 1));
             }
             let mut lf = r.finish().map_err(|e| format!("{path}: {e}"))?;
-            if !header {
-                let s = lf.collect_schema().s()?;
-                let ex: Vec<Expr> = s.iter_names().enumerate().map(|(i, n)| col(n.as_str()).alias(format!("Column{}", i + 1))).collect();
-                lf = lf.select(ex);
-            }
+            let old: Vec<String> = lf.collect_schema().s()?.iter_names().map(|n| n.to_string()).collect();
+            let names: Vec<String> = if header {
+                let first = reader(false).with_n_rows(Some(1)).finish().map_err(|e| format!("{path}: {e}"))?.collect().s()?;
+                let raw = |i: usize| first.columns().get(i).and_then(|c| c.str().ok()).and_then(|c| c.get(0)).map(String::from);
+                uniquify((0..old.len()).map(raw).collect())
+            } else {
+                uniquify((0..old.len()).map(|i| Some(format!("Column{}", i + 1))).collect())
+            };
+            lf = lf.select(old.iter().zip(names.iter()).map(|(o, n)| col(o.as_str()).alias(n.as_str())).collect::<Vec<_>>());
             Ok((limit(lf, cx)?, false))
         }
         "parquet" => Ok((limit(LazyFrame::scan_parquet(PlRefPath::new(path), ScanArgsParquet::default()).map_err(|e| format!("{path}: {e}"))?, cx)?, false)),

@@ -10,13 +10,15 @@ const ctx = { console, TextDecoder, TextEncoder, performance, Intl, setTimeout, 
 ctx.self = ctx;
 vm.createContext(ctx);
 vm.runInContext(readFileSync(join(root, 'vendor', 'alasql.min.js'), 'utf8'), ctx, { filename: 'alasql.min.js' });
+vm.runInContext(readFileSync(join(root, 'vendor', 'xlsx.full.min.js'), 'utf8'), ctx, { filename: 'xlsx.full.min.js' });
 for (const f of ['util', 'expr', 'io', 'steps', 'engine', 'engine-ext', 'parquet', 'plan']) {
   vm.runInContext(readFileSync(join(root, 'js', f + '.js'), 'utf8'), ctx, { filename: f + '.js' });
 }
 const PQ = ctx.PQ, E = PQ.Engine;
 
-import { checkCases } from './parity-check-cases.mjs';
+import { checkCases, sourceFixtures } from './parity-check-cases.mjs';
 const CHECK = checkCases(root);
+const SOURCES = sourceFixtures(root);
 
 const INPUTS = {
   'orders.csv': [
@@ -65,7 +67,7 @@ const INPUTS = {
   ].join('\n'),
 };
 
-Object.assign(INPUTS, CHECK.files);
+Object.assign(INPUTS, CHECK.files, SOURCES.text);
 
 const types = { type: 'ChangeType', onError: 'error', changes: [{ col: 'order_id', type: 'int' }, { col: 'order_date', type: 'date' }, { col: 'qty', type: 'int' }, { col: 'price', type: 'number' }, { col: 'discount', type: 'number' }] };
 const srcOf = (name, csv) => typeof name === 'object' ? ({ type: 'Source', source: Object.assign({ kind: 'folder', csv: { delimiter: ',', header: true } }, name) }) : ({ type: 'Source', source: { kind: 'file', fileId: name, fileName: name, csv: Object.assign({ delimiter: name === 'de.csv' ? ';' : ',', header: true }, csv || {}) } });
@@ -183,6 +185,21 @@ const CASES = [
   ["sql: order by two keys with ties keeps the input order", 'orders.csv', [types, { type: 'CustomSql', sql: "SELECT order_id, region, status FROM self ORDER BY region, status" }]],
   ["sql: order by a joined column with ties keeps the join order", 'orders.csv', [types, { type: 'CustomSql', sql: "SELECT s.order_id, s.region, c.name FROM self s JOIN customers c ON s.customer_id = c.customer_id ORDER BY s.region" }]],
   ["sql: left join ordered by a column with ties keeps the join order", 'orders.csv', [types, { type: 'CustomSql', sql: "SELECT s.order_id, s.status, c.segment FROM self s LEFT JOIN customers c ON s.customer_id = c.customer_id ORDER BY s.status DESC, c.segment" }]],
+  ["formula errors: an error cell in an input makes the result an error", 'orders.csv', [types, {type: "AddColumn", name: "gross", formula: "[qty] * [price]"}]],
+  ["formula errors: remove errors after a formula", 'orders.csv', [types, {type: "AddColumn", name: "gross", formula: "[qty] * [price]"}, {type: "RemoveErrors", cols: ["gross"]}]],
+  ["formula errors: keep errors after a formula", 'orders.csv', [types, {type: "AddColumn", name: "gross", formula: "[qty] * [price]"}, {type: "KeepErrors", cols: ["gross"]}]],
+  ["formula errors: replace errors after a formula", 'orders.csv', [types, {type: "AddColumn", name: "gross", formula: "[qty] * [price]"}, {type: "ReplaceErrors", cols: ["gross"], value: "0"}]],
+  ["formula errors: division by zero is an error", 'orders.csv', [types, {type: "AddColumn", name: "ratio", formula: "[qty] / ([qty] - 3)"}, {type: "RemoveErrors", cols: ["ratio"]}]],
+  ["formula errors: division by zero replaced", 'orders.csv', [types, {type: "AddColumn", name: "ratio", formula: "[qty] / ([qty] - 3)"}, {type: "ReplaceErrors", cols: ["ratio"], value: "-1"}]],
+  ["formula errors: square root and logarithm domains", 'orders.csv', [types, {type: "AddColumn", name: "root", formula: "Number.Sqrt([qty] - 3)"}, {type: "AddColumn", name: "log", formula: "Number.Log([qty] - 3)"}, {type: "KeepErrors", cols: ["root", "log"]}]],
+  ["formula errors: remainder and whole division by zero", 'orders.csv', [types, {type: "AddColumn", name: "m", formula: "Number.Mod([qty], [qty] - 3)"}, {type: "AddColumn", name: "d", formula: "Number.IntegerDivide([qty], [qty] - 3)"}, {type: "ReplaceErrors", cols: ["m", "d"], value: "0"}]],
+  ["formula errors: power that overflows", 'orders.csv', [types, {type: "AddColumn", name: "p", formula: "Number.Power([qty] * 1000, 200)"}, {type: "ReplaceErrors", cols: ["p"], value: "1"}]],
+  ["formula errors: only the branch that is taken can fail", 'orders.csv', [types, {type: "AddColumn", name: "b", formula: "if [qty] > 3 then [price] * 2 else [qty] / 0"}]],
+  ["formula errors: try otherwise hides the error", 'orders.csv', [types, {type: "AddColumn", name: "t", formula: "try [price] * 2 otherwise 0"}]],
+  ["formula errors: and and or stop at the first answer", 'orders.csv', [types, {type: "AddColumn", name: "a", formula: "[qty] < 3 and ([qty] / 0 > 1)"}, {type: "AddColumn", name: "o", formula: "[qty] >= 3 or ([price] * 2 > 1)"}]],
+  ["formula errors: coalesce sees through errors", 'orders.csv', [types, {type: "AddColumn", name: "c", formula: "Coalesce([price] * 2, 0)"}]],
+  ["formula errors: a null argument stops the check before a later error", 'orders.csv', [types, {type: "AddColumn", name: "n", formula: "Number.Round([discount] + 1 / 0, 1)"}]],
+  ["formula errors: errors travel through text and comparison", 'orders.csv', [types, {type: "AddColumn", name: "s", formula: "Text.From([price]) & \"-\" & Text.From([qty])"}, {type: "AddColumn", name: "g", formula: "[price] > 5"}, {type: "RemoveErrors", cols: ["g"]}]],
   ['sql: preview runs on the sample', 'orders.csv', [types, { type: 'CustomSql', sql: "SELECT region, COUNT(*) AS n FROM self GROUP BY region ORDER BY region" }], undefined, { mode: 'preview', previewRows: 5 }],
   ['window lead, percent of total and moving average', 'orders.csv', [types, { type: 'Window', op: 'lead', col: 'qty', partition: ['region'], n: 1, name: 'nxt' }, { type: 'Window', op: 'pct_of_total', col: 'qty', partition: ['region'], name: 'share' }, { type: 'Window', op: 'moving_avg', col: 'price', partition: ['region'], orderBy: 'order_id', n: 3, name: 'avg3' }]],
   ['group by median, first, last and concatenate', 'orders.csv', [types, { type: 'GroupBy', keys: ['region'], aggs: [{ fn: 'median', col: 'qty', name: 'med_qty' }, { fn: 'median', col: 'price', name: 'med_price' }, { fn: 'first', col: 'status', name: 'first_status' }, { fn: 'last', col: 'customer_id', name: 'last_cust' }, { fn: 'concat', col: 'customer_id', sep: ', ', name: 'custs' }] }]],
@@ -212,22 +229,25 @@ function deepWire(v) {
 }
 
 const files = {}, folders = {};
-for (const [name, text] of Object.entries(INPUTS)) {
-  const buf = new TextEncoder().encode(text).buffer;
-  PQ.Files.set(name, { id: name, name, size: buf.byteLength, mtime: 1, folder: name.startsWith('sales_') ? 'sales' : '', buf });
+const folderOf = (name) => (name.startsWith('sales_') ? 'sales' : name.startsWith('monthly_') ? 'monthly' : '');
+const register = (name, buf) => {
+  PQ.Files.set(name, { id: name, name, size: buf.byteLength, mtime: 1, folder: folderOf(name), buf });
   files[name] = '@@/' + name;
-  if (name.startsWith('sales_')) (folders.sales = folders.sales || []).push({ name, path: '@@/' + name });
-}
+  if (folderOf(name)) (folders[folderOf(name)] = folders[folderOf(name)] || []).push({ name, path: '@@/' + name });
+};
+for (const [name, text] of Object.entries(INPUTS)) register(name, new TextEncoder().encode(text).buffer);
+for (const [name, bytes] of Object.entries(SOURCES.binary)) register(name, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 const customers = { id: 'customers', name: 'customers', load: { target: 'none' }, steps: [{ id: 'c0', name: 'Source', kind: srcOf('customers.csv') }] };
 
 const fixtures = [];
 let refused = 0;
 const q0 = { id: 'q0', name: 'q0', load: { target: 'none' }, steps: [CHECK.src, CHECK.ct].map((k, i) => ({ id: 's' + i, name: PQ.Steps.label(k.type), kind: k })) };
 const ALL = CASES.map(([label, input, steps, csv, opts]) => ({ label, kinds: [srcOf(input, csv)].concat(steps), opts, optional: false }))
+  .concat(SOURCES.cases.map(([label, kinds]) => ({ label, kinds, opts: undefined, optional: true })))
   .concat(CHECK.cases.map(([name, kind]) => ({ label: 'check: ' + name, kinds: Array.isArray(kind) && kind[0].type === 'Source' ? kind : [CHECK.src, CHECK.ct].concat(kind), opts: undefined, optional: true })));
 const skipped = [];
-const FALLS_BACK = new Set(['check: unpivot', 'check: floe_unpivot']);
-const KNOWN_DIFFERENT = new Map([['check: unpivot_keep_nulls', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app'], ['check: unpivot_values_only', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app'], ['check: fx_number_sqrt_1', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_sqrt_2', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_log_1', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_log_2', 'a formula domain error is null on Polars and a cell error in the app'], ['check: fx_number_from_2', 'a formula domain error is null on Polars and a cell error in the app']]);
+const FALLS_BACK = new Set(['check: unpivot', 'check: floe_unpivot', 'source: blank lines']);
+const KNOWN_DIFFERENT = new Map([['check: unpivot_keep_nulls', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app'], ['check: unpivot_values_only', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app']]);
 for (const { label, kinds, opts, optional } of ALL) {
   if (KNOWN_DIFFERENT.has(label)) { skipped.push(label + ' (' + KNOWN_DIFFERENT.get(label) + ')'); continue; }
   const mode = (opts && opts.mode) || 'full', previewRows = (opts && opts.previewRows) || 1000;
@@ -293,8 +313,37 @@ const writeDateFixture = () => {
 };
 
 mkdirSync(dirname(out), { recursive: true });
+const numberCorpus = () => {
+  const base = ['0', '7', '-7', '+7', '12', '1234', '1,234', '1.234', '1,234.5', '1.234,5', '1 234,5', '1\u00a0234,5', '1,234,567.89', '1.234.567,89', '.5', ',5', '5.', '5,', '-.5', '-,5', '1e5', '1E-3', '1e+3', '1.5e3', '1,5e3', '0x1F', '0b11', '0o7', '(12)', '(1,234.5)', '-(12)', '12%', '1.5%', '(5%)', '$12', '€ 1.234,50', '£1,000', '¥5', '12-', '--5', '1..2', '1,,2', '1.2.3', '1,2,3', 'abc', 'NaN', 'Infinity', '-Infinity', '1_000', '١٢٣', '12abc', '-0', '00012', '1e400', '-1e400', '9007199254740993', '123456789012345678901234567890', '0.1', '.1e1', '1e', 'e5', '+', '-', '.', '%', '( )', '()', '(5', '5)', '1 2', '1 2 3', '12 345,6', '12.345,6', '12,345.6', '123,456', '123.456', '1,23', '1.23', '0,5', '0.5', '1,000,000', '1.000.000', '1.000,5', '1,000.5', '2.5', '-2.5', '0.5', '-0.5', '1.5', '2,5', '-2,5', '3.4999999', '1e-7', '12e3', '1 000', '1 000.5', '- 5', '+ 5', '5 -', '5 %', '$ 5', '5 $', '$-5', '-$5', '($5)', '(5)%', '1,2,3,4', '1.2.3.4', '12,34,567', '٣', '1e1e1', '0.000001', '1234567890123', '99999999999999999999', '-99999999999999999999'];
+  const wraps = [['', ''], [' ', ''], ['', ' '], ['\t', '\n'], ['\u00a0', '\u00a0']];
+  const out = [null, ''];
+  for (const b of base) for (const [l, r] of wraps) out.push(l + b + r);
+  return out;
+};
+
+const writeNumberFixture = () => {
+  const corpus = numberCorpus();
+  const number = {}, int = {};
+  for (const locale of ['en-US', 'de-DE', 'en-GB', 'fr-FR']) {
+    const pick = (type) => corpus.map((s) => {
+      if (s === null) return null;
+      const v = PQ.cast(s, type, locale);
+      return typeof v === 'number' ? v : null;
+    });
+    number[locale] = pick('number');
+    int[locale] = pick('int');
+  }
+  const words = ['true', 'false', 'yes', 'no', 'y', 'n', '1', '0', 'wahr', 'falsch', 'vrai', 'faux', 'oui', 'non', 't', 'f', 'on', 'off', 'si', 'ja', 'nein', '2', '-1', '1.0', '00', 'maybe', 'TRUE', 'True', 'tRuE', 'YES', 'Yes', 'N', 'FALSE', 'Wahr', 'FAUX', '\u0131', 'İ', 'ＴＲＵＥ', 'yes!', 'truee'];
+  const bools = [];
+  for (const w of words) for (const [l, r] of [['', ''], [' ', ''], ['', ' '], ['\t', '\n'], ['\u00a0', '\u00a0'], ['\ufeff', '']]) bools.push(l + w + r);
+  bools.push('', ' ', null);
+  const bool = bools.map((s) => { if (s === null) return null; const v = PQ.cast(s, 'bool', 'en-US'); return typeof v === 'boolean' ? v : null; });
+  writeFileSync(join(dirname(out), 'numbers.json'), JSON.stringify({ corpus, number, int, bools, bool }));
+};
+
 writeDateFixture();
-writeFileSync(out, JSON.stringify({ version: PQ.VERSION, inputs: INPUTS, fixtures }, null, 1));
+writeNumberFixture();
+writeFileSync(out, JSON.stringify({ version: PQ.VERSION, inputs: INPUTS, inputsHex: Object.fromEntries(Object.entries(SOURCES.binary).map(([k, v]) => [k, Buffer.from(v).toString('hex')])), fixtures }, null, 1));
 console.log('[fixtures] ' + fixtures.length + ' written, ' + refused + ' refused, ' + skipped.length + ' of the export check cases not lowered or rejected by the built-in engine → ' + out);
 if (process.env.FIXTURES_VERBOSE) skipped.forEach((x) => console.log('  skipped: ' + x));
 if (refused) process.exit(1);
