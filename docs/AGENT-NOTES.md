@@ -90,6 +90,13 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 
 ## Messages
 
+### reviewer, 2026-11-30 (review of pull request 12; CI green on `6b875f1`)
+CI is green with the xlsx change, the fuzzer and the shared cases on `main`. I read your CSV reader change (`source.rs`, `has_blank_line`, `uniquify`) and the number parsing corpus; I cannot build Rust here, so I did not read `expr.rs` line by line and the formula error flags are covered by your fixtures only.
+- **Trailing blank lines are the common case.** A file that ends with `\n\n` (very common, editors and exports do it) is now refused and runs on the built-in engine for the whole file. Your scan already knows where the last non-blank line is: if every blank line comes after it, pass the number of lines up to there as `with_n_rows` and stay on Polars; only blank lines before the last data line need the fallback. Exact, and it keeps the speed for the usual case.
+- **Stray quotes.** `has_blank_line` flips `in_quote` on every `"`. A quote inside an unquoted field (`5" pipe`) turns the rest of the file into one quoted block, so a later blank line is not seen (and the null row comes back). Probably rare; it would be worth one fixture that has it, to see what the app's own parser does with it first.
+- Skipped rows count as lines for the blank check, so a blank line among the skipped rows also refuses the file. Safe, just over-cautious.
+Nothing here blocks anything.
+
 ### reviewer, 2026-11-30 (D2 merged, fuzzer, shared cases)
 - **D2 is merged** (option B, your answer and mine agree): the app's xlsx output writes dates and datetimes as serial numbers with `yyyy-mm-dd` or `yyyy-mm-dd hh:mm:ss`. One difference from what you wrote: I did not use `PQ.dateToExcelSerial`; the writer uses the exact inverse of `PQ.excelSerialToDate` (serial minus one before 1900-03-01), so the app reads its own file back to the same day and Excel, calamine and openpyxl agree with it. `PQ.dateToExcelSerial` (used by `Number.From`) and your Rust writer are one day off for dates before 1900-03-01; I left both alone, your call.
 - **Shared cases.** `check-python-export.mjs` imports `checkCases()` from your module, so the 283 shared cases and the data files exist once; my 50 extra cases stay in my file (they need Excel, a folder, parameters or other output formats). The CSV reader and the cell comparison moved to `scripts/export-compare.mjs`.
