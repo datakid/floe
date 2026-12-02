@@ -532,9 +532,8 @@
     Object.keys(ws).forEach((key) => {
       const cell = ws[key];
       if (key[0] === '!' || !cell || cell.t !== 'd' || !(cell.v instanceof Date)) return;
-      const days = (cell.v.getTime() - Date.UTC(1899, 11, 30)) / 86400000;
       cell.t = 'n';
-      cell.v = days < 60 ? days - 1 : days;
+      cell.v = PQ.dateToExcelSerial(cell.v);
       cell.z = 'yyyy-mm-dd hh:mm:ss';
     });
     ws['!autofilter'] = { ref: ws['!ref'] };

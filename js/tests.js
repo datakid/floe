@@ -242,6 +242,14 @@
   test('parseNumber: accounting, %, thousands, currency', () => assertEq(['(1,234.50)', '12%', '$1,000', '1e3', 'abc'].map((s) => PQ.parseNumber(s)), [-1234.5, 0.12, 1000, 1000, null]));
   test('parseNumber: German locale', () => assertEq(PQ.parseNumber('1.234,5', 'de-DE'), 1234.5));
   test('parseDate: locale order', () => { assertEq(PQ.fmtDate(PQ.parseDate('03/04/2026', 'en-US')), '2026-03-04'); assertEq(PQ.fmtDate(PQ.parseDate('03.04.2026', 'de-DE')), '2026-04-03'); });
+  test('dateToExcelSerial is the exact inverse of excelSerialToDate, also before 1900-03-01', () => {
+    assertEq(PQ.dateToExcelSerial(new Date(Date.UTC(1900, 0, 1))), 1);
+    assertEq(PQ.dateToExcelSerial(new Date(Date.UTC(1900, 1, 28))), 59);
+    assertEq(PQ.dateToExcelSerial(new Date(Date.UTC(1900, 2, 1))), 61);
+    assertEq(PQ.dateToExcelSerial(new Date(Date.UTC(2025, 0, 2))), 45659);
+    assertEq(PQ.dateToExcelSerial(new Date(Date.UTC(2025, 0, 2, 12))), 45659.5);
+    [1, 30, 59, 61, 100, 45000, 45659.5].forEach((serial) => assertEq(PQ.dateToExcelSerial(PQ.excelSerialToDate(serial)), serial));
+  });
   test('Excel serial dates: 1900 leap bug + 1904 system', () => { assertEq(PQ.fmtDate(PQ.excelSerialToDate(45000)), '2023-03-15'); assertEq(PQ.fmtDate(PQ.excelSerialToDate(1)), '1900-01-01'); assertEq(PQ.fmtDate(PQ.excelSerialToDate(0, true)), '1904-01-01'); });
   test('inferType samples beyond the first rows', () => { const a = Array(400).fill('1'); a[350] = 'x'; assertEq(PQ.inferType(a), 'text'); assertEq(PQ.inferType(['1', '2.5', '']), 'number'); assertEq(PQ.inferType(['2026-01-01', '2026-02-03']), 'date'); assertEq(PQ.inferType(['yes', 'no']), 'bool'); });
   test('A1 ranges incl. open-ended', () => { assertEq(PQ.parseA1('B3:H'), { sheet: null, c1: 1, r1: 2, c2: 7, r2: Infinity }); assertEq(PQ.parseA1("'My Sheet'!$A$1:$C$5").sheet, 'My Sheet'); });
@@ -385,6 +393,8 @@
     assert(!/ t="d"/.test(xml), 'a date was written as an ISO date cell, which Polars and other readers show as empty');
     assert(/<c r="A2"[^>]*><v>45659<\/v>/.test(xml), 'A2 is not the serial number 45659: ' + xml.slice(xml.indexOf('<sheetData'), xml.indexOf('<sheetData') + 300));
     assertEq(wb.Sheets.T.A2.z, 'yyyy-mm-dd');
+    const early = XLSX.read(new Uint8Array(PQ.IO.toXLSX(T.fromRows(['d'], [[new Date(Date.UTC(1900, 1, 28))], [new Date(Date.UTC(1900, 2, 1))]], ['date']), 'T')), { type: 'array', cellDates: false });
+    assertEq([early.Sheets.T.A2.v, early.Sheets.T.A3.v], [59, 61]);
     assertEq(wb.Sheets.T.B2.z, 'yyyy-mm-dd hh:mm:ss');
   });
   test('Excel writer round-trip', () => { const buf = PQ.IO.toXLSX(tbl(), 'T'); const wb = XLSX.read(new Uint8Array(buf), { type: 'array' }); assertEq(XLSX.utils.sheet_to_json(wb.Sheets.T, { header: 1 })[1], [1, 'Ana', 'EU', 100]); });

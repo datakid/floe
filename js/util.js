@@ -155,7 +155,7 @@
     const whole = Math.floor(serial), frac = serial - whole;
     return new Date(base + whole * DAY + Math.round(frac * 86400) * 1000);
   };
-  PQ.dateToExcelSerial = (d) => (d.getTime() - Date.UTC(1899, 11, 30)) / DAY;
+  PQ.dateToExcelSerial = (d) => { const days = (d.getTime() - Date.UTC(1899, 11, 30)) / DAY; return days < 61 ? days - 1 : days; };
 
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   function mkDate(y, m, d, hh, mm, ss) {
