@@ -101,7 +101,7 @@ pub fn cast_expr(e: Expr, from: &DataType, to: &str, locale: &str) -> Expr {
 }
 
 fn failed(orig: Expr, out: Expr, from: &DataType) -> Expr {
-    let present = if kind_of(from) == K::Text { orig.clone().is_not_null().and(trim(orig).neq(lit(""))) } else { orig.is_not_null() };
+    let present = if kind_of(from) == K::Text { orig.clone().is_not_null().and(expr::is_blank(orig).not()) } else { orig.is_not_null() };
     out.is_null().and(present)
 }
 

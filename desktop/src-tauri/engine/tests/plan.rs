@@ -82,3 +82,35 @@ fn cast_to_infinity_is_an_error_like_in_the_app() {
     ]}));
     assert_eq!(ints["quality"][0]["error"], 1);
 }
+
+#[test]
+fn csv_blank_lines_are_found_across_read_chunks_and_not_inside_quotes() {
+    let chunk = 1usize << 20;
+    let mut body = String::from("n\n");
+    while body.len() + 2 <= chunk {
+        body.push_str("1\n");
+    }
+    assert_eq!(body.len(), chunk);
+    body.push_str("\n2\n");
+    let split = csv("blank_split", &body);
+    let plan = |p: &str| json!({ "v": 1, "locale": "en-US", "source": { "kind": "csv", "path": p, "delimiter": ",", "header": true, "skipRows": 0 }, "ops": [] });
+    let e = floe_engine::call("evaluate", &json!({ "plan": plan(&split), "mode": "full", "previewRows": 1000 })).expect_err("a blank line on a chunk boundary");
+    assert!(e.contains("blank lines"), "{e}");
+    let quoted = csv("blank_quoted", "a,b\n1,\"x\n\ny\"\n2,z\n");
+    let r = floe_engine::call("evaluate", &json!({ "plan": plan(&quoted), "mode": "full", "previewRows": 1000 })).unwrap();
+    assert_eq!(r["n"], 2);
+}
+
+#[test]
+fn csv_trailing_blank_lines_stay_on_polars_and_blank_lines_between_rows_do_not() {
+    let plan = |p: &str| json!({ "v": 1, "locale": "en-US", "source": { "kind": "csv", "path": p, "delimiter": ",", "header": true, "skipRows": 0 }, "ops": [] });
+    let rows = |body: &str, name: &str| floe_engine::call("evaluate", &json!({ "plan": plan(&csv(name, body)), "mode": "full", "previewRows": 1000 }));
+    assert_eq!(rows("n\n1\n2\n\n\n", "trail_lf").unwrap()["n"], 2);
+    assert_eq!(rows("n\r\n1\r\n2\r\n\r\n", "trail_crlf").unwrap()["n"], 2);
+    assert!(rows("a,b\n1,\"x\ny\"\n\n", "trail_quoted").is_err());
+    assert!(rows("id,desc\n1,5\" pipe\n2,x\n", "stray_quote").is_err());
+    assert_eq!(rows("n\n\n", "header_then_blank").unwrap()["n"], 0);
+    assert!(rows("n\n1\n\n2\n", "between").unwrap_err().contains("between its rows"));
+    assert!(rows("\nn\n1\n", "leading").unwrap_err().contains("between its rows"));
+    assert!(rows("id,desc\n1,5\" pipe\n\n2,x\n", "stray_then_interior").unwrap_err().contains("between its rows"));
+}

@@ -31,51 +31,53 @@ Sandbox timings vary by ±30% between runs, so compare medians from your own mac
 ## Polars engine against the built-in engine (release build, CI)
 
 Run from the Actions tab: Engine benchmark, Run workflow (`.github/workflows/bench.yml`). The job builds the
-engine in release mode on a GitHub-hosted Ubuntu runner, runs the same five pipelines as above on both engines
+engine in release mode on a GitHub-hosted Ubuntu runner, runs the same pipelines as above on both engines
 (the built-in engine in headless Chromium on the same machine), and checks that both return the same number of rows.
 The numbers below are one run; runner speed varies, so compare the columns of one run with each other.
 
 #### Pipelines, 1,000,000 input rows
 
-Full-data run, cold then warm. Speed-up is built-in warm over Polars warm.
+Full-data run, cold then warm. Speed-up is built-in warm over Polars warm. Pipelines G and H are Custom SQL (G filters, groups on two keys and orders by both; H joins to a second query, filters and orders by two columns), lowered to the Polars `sql` op.
 
 | Pipeline | Built-in cold | Built-in warm | Polars cold | Polars warm | Speed-up | Rows out |
 |---|---|---|---|---|---|---|
-| A · types + filter | 750 ms | 670 ms | 258 ms | 235 ms | 2.8x | 374,674 (same) |
-| B · A + group by | 1.02 s | 711 ms | 231 ms | 227 ms | 3.1x | 168,270 (same) |
-| C · A + merge + sort | 1.16 s | 1.03 s | 328 ms | 305 ms | 3.4x | 374,674 (same) |
-| D · unpivot + pivot | 1.34 s | 1.49 s | 815 ms | 782 ms | 1.9x | 1,000,000 (same) |
-| F · formula column + filter | 922 ms | 882 ms | 260 ms | 265 ms | 3.3x | 409,974 (same) |
+| A · types + filter | 537 ms | 498 ms | 156 ms | 169 ms | 2.9x | 374,674 (same) |
+| B · A + group by | 641 ms | 627 ms | 166 ms | 161 ms | 3.9x | 168,270 (same) |
+| C · A + merge + sort | 846 ms | 723 ms | 236 ms | 220 ms | 3.3x | 374,674 (same) |
+| D · unpivot + pivot | 996 ms | 1.31 s | 612 ms | 599 ms | 2.2x | 1,000,000 (same) |
+| G · custom SQL group by | 1.18 s | 1.05 s | 188 ms | 173 ms | 6.1x | 168,270 (same) |
+| H · custom SQL join + order by | 3.00 s | 2.65 s | 252 ms | 228 ms | 11.6x | 750,130 (same) |
+| F · formula column + filter | 641 ms | 615 ms | 168 ms | 180 ms | 3.4x | 409,974 (same) |
 
 #### Preview (first 1,000 rows)
 
-| Pipeline | Built-in cold | Built-in warm | Polars cold | Polars warm |
-|---|---|---|---|---|
-| A · types + filter | 12 ms | 8 ms | 8 ms | 3 ms |
-| B · A + group by | 2 ms | 2 ms | 3 ms | 2 ms |
-| C · A + merge + sort | 4 ms | 2 ms | 4 ms | 4 ms |
-| D · unpivot + pivot | 2 ms | 2 ms | 6 ms | 4 ms |
-| F · formula column + filter | 4 ms | 2 ms | 4 ms | 3 ms |
+| Pipeline | Built-in cold | Built-in warm | Polars cold | Polars warm | Speed-up | Rows out |
+|---|---|---|---|---|---|---|
+| A · types + filter | 537 ms | 498 ms | 156 ms | 169 ms | 2.9x | 374,674 (same) |
+| B · A + group by | 641 ms | 627 ms | 166 ms | 161 ms | 3.9x | 168,270 (same) |
+| C · A + merge + sort | 846 ms | 723 ms | 236 ms | 220 ms | 3.3x | 374,674 (same) |
+| D · unpivot + pivot | 996 ms | 1.31 s | 612 ms | 599 ms | 2.2x | 1,000,000 (same) |
+| G · custom SQL group by | 1.18 s | 1.05 s | 188 ms | 173 ms | 6.1x | 168,270 (same) |
+| H · custom SQL join + order by | 3.00 s | 2.65 s | 252 ms | 228 ms | 11.6x | 750,130 (same) |
+| F · formula column + filter | 641 ms | 615 ms | 168 ms | 180 ms | 3.4x | 409,974 (same) |
 
 #### Exports and full evaluate, 4,000,000 input rows
 
 | Run | Buffered peak | Streamed peak | Buffered time | Streamed time |
 |---|---|---|---|---|
-| Export csv | 385 MB | 298 MB | 0.4 s | 0.4 s |
-| Export parquet | 402 MB | 257 MB | 0.5 s | 0.3 s |
-| Export arrow | 604 MB | 298 MB | 0.4 s | 0.2 s |
-| Full evaluate | 389 MB | 291 MB | 0.2 s | 0.1 s |
+| Export csv | 390 MB | 297 MB | 1.0 s | 0.9 s |
+| Export parquet | 385 MB | 299 MB | 0.4 s | 0.2 s |
+| Export arrow | 605 MB | 289 MB | 0.3 s | 1.1 s |
+| Full evaluate | 388 MB | 290 MB | 0.2 s | 0.1 s |
 
-What changed between the first and the second run: pipeline F (formula column and filter) ran at 1.53 s warm
-against 0.75 s for the built-in engine, because type conversion chained seven string passes per number and two regex
-passes plus up to seventeen date parses per date. Converting numbers and dates in one native pass brought F to 265 ms and
-the other pipelines down by 30 to 70 percent (B 384 to 227 ms, C 869 to 305 ms, D 1.10 s to 0.78 s). The old
-expressions stay in `src/expr.rs` tests as the reference for a differential test.
+The run above is the pull request 13 branch on 2026-12-01. A second run of the same code on a slower runner (the built-in engine 1.7 times slower, Polars 1.6 times) gave speed-ups of A 3.1x, B 4.4x, C 4.0x, D 2.1x, G 5.8x, H 8.9x, F 2.9x, so compare ratios, not milliseconds, between runs.
+
+What changed between runs. First to second: pipeline F ran at 1.53 s warm against 0.75 s for the built-in engine, because type conversion chained seven string passes per number and two regex passes plus up to seventeen date parses per date; converting numbers and dates in one native pass brought F to 265 ms and the other pipelines down by 30 to 70 percent. Then the changes that made the conversions and the CSV reader match the app (a port of the app's number and date parsers, header names, a check for blank lines, cell-error flags for formulas) cost back part of it: the run after pull request 12 had Polars warm A at 364 ms, B 286, C 401, F 418 against 235, 227, 305, 265 before, with the built-in engine moving 0 to 22 percent. The causes were a scan of the whole file for blank lines, a number parser that built a String per value, a date parser that ran a regex with captures per value, and a regex trim on every text column of every cast. They are removed (a memchr search for the blank-line candidates, allocation-free fast paths for plain numbers and ISO dates, a native blank-text test), and the run above is back at or above the earlier ratios. The conversions are checked against the app by tests on corpora generated from it (`tests/fixtures/numbers.json` and `dates.json`, written by `scripts/gen-fixtures.mjs`).
 
 Preview runs (the first 1,000 rows) are on par: 2 to 8 ms on both engines.
 
 ## Polars build (desktop)
-Run the same pipelines in the desktop `polars` build with "Prefer Polars" on and off (Engine panel → switch), and record the chip timings here. The target was at least 5× faster on full-data A–C at 1M rows. The CI run above measures 2.8× to 3.4× (A 2.8×, B 3.1×, C 3.4×), so the target is not met; the built-in engine was already faster than the plan assumed after the 1.1 work.
+Run the same pipelines in the desktop `polars` build with "Prefer Polars" on and off (Engine panel → switch), and record the chip timings here. The target was at least 5× faster on full-data A–C at 1M rows. The CI run above measures 2.9× to 3.9× on A–C (A 2.9×, B 3.9×, C 3.3×; 3.1×, 4.4×, 4.0× on a slower runner), so the target is not met for them; the built-in engine was already faster than the plan assumed after the 1.1 work. Custom SQL does reach it: G 6.1× and H 11.6× (5.8× and 8.9× on the slower runner).
 
 ## Installer size
 

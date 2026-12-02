@@ -37,6 +37,17 @@ pub fn trim(e: Expr) -> Expr {
     e.str().replace_all(lit(r"^[\t\n\x0B\x0C\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+|[\t\n\x0B\x0C\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$"), lit(""), false)
 }
 
+pub fn is_blank(e: Expr) -> Expr {
+    e.map(
+        |c: Column| {
+            let text = c.as_materialized_series().str()?;
+            let out: BooleanChunked = text.iter().map(|v| v.map(|t| t.trim_matches(is_js_space).is_empty())).collect();
+            Ok(out.with_name(c.name().clone()).into_column())
+        },
+        |_, f| Ok(Field::new(f.name().clone(), DataType::Boolean)),
+    )
+}
+
 pub fn dmy(locale: &str) -> bool {
     matches!(locale, "en-GB" | "de-DE" | "fr-FR")
 }
@@ -49,40 +60,7 @@ fn is_js_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
-fn parse_number(raw: &str, comma_decimal: bool) -> Option<f64> {
-    let mut t = raw.trim_matches(is_js_space);
-    if t.is_empty() {
-        return None;
-    }
-    let mut negative = false;
-    let mut percent = false;
-    if t.len() >= 2 && t.starts_with('(') && t.ends_with(')') && !t[1..t.len() - 1].contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
-        negative = true;
-        t = &t[1..t.len() - 1];
-    }
-    if t.ends_with('%') {
-        percent = true;
-        t = &t[..t.len() - 1];
-    }
-    let mut cleaned = String::with_capacity(t.len());
-    let mut comma_seen = false;
-    for c in t.chars() {
-        if is_js_space(c) || matches!(c, '$' | '€' | '£' | '¥') {
-            continue;
-        }
-        if comma_decimal {
-            match c {
-                '.' => {}
-                ',' if !comma_seen => {
-                    comma_seen = true;
-                    cleaned.push('.');
-                }
-                _ => cleaned.push(c),
-            }
-        } else if c != ',' {
-            cleaned.push(c);
-        }
-    }
+fn parse_shape(cleaned: &str) -> Option<f64> {
     let b = cleaned.as_bytes();
     let mut i = 0;
     if i < b.len() && (b[i] == b'-' || b[i] == b'+') {
@@ -123,7 +101,47 @@ fn parse_number(raw: &str, comma_decimal: bool) -> Option<f64> {
     if i != b.len() {
         return None;
     }
-    let x = cleaned.parse::<f64>().ok()?;
+    cleaned.parse::<f64>().ok()
+}
+
+fn parse_number(raw: &str, comma_decimal: bool) -> Option<f64> {
+    let mut t = raw.trim_matches(is_js_space);
+    if t.is_empty() {
+        return None;
+    }
+    if t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'.' | b'-' | b'+' | b'e' | b'E')) && !(comma_decimal && t.contains('.')) {
+        return parse_shape(t);
+    }
+    let mut negative = false;
+    let mut percent = false;
+    if t.len() >= 2 && t.starts_with('(') && t.ends_with(')') && !t[1..t.len() - 1].contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        negative = true;
+        t = &t[1..t.len() - 1];
+    }
+    if t.ends_with('%') {
+        percent = true;
+        t = &t[..t.len() - 1];
+    }
+    let mut cleaned = String::with_capacity(t.len());
+    let mut comma_seen = false;
+    for c in t.chars() {
+        if is_js_space(c) || matches!(c, '$' | '€' | '£' | '¥') {
+            continue;
+        }
+        if comma_decimal {
+            match c {
+                '.' => {}
+                ',' if !comma_seen => {
+                    comma_seen = true;
+                    cleaned.push('.');
+                }
+                _ => cleaned.push(c),
+            }
+        } else if c != ',' {
+            cleaned.push(c);
+        }
+    }
+    let x = parse_shape(&cleaned)?;
     let x = if negative { -x } else { x };
     Some(if percent { x / 100.0 } else { x })
 }
@@ -185,10 +203,60 @@ fn make_ms(y: i64, m: i64, d: i64, hh: i64, mm: i64, ss: i64) -> Option<i64> {
     Some(ms)
 }
 
+fn iso_fast(s: &str) -> Option<Option<i64>> {
+    let b = s.as_bytes();
+    if b.len() < 8 || !b[..4].iter().all(u8::is_ascii_digit) || !matches!(b[4], b'-' | b'/' | b'.') {
+        return None;
+    }
+    let digits = |from: usize| -> (i64, usize) {
+        let mut i = from;
+        let mut v = 0i64;
+        while i < b.len() && i < from + 2 && b[i].is_ascii_digit() {
+            v = v * 10 + i64::from(b[i] - b'0');
+            i += 1;
+        }
+        (v, i - from)
+    };
+    let (m, mn) = digits(5);
+    if mn == 0 || 5 + mn >= b.len() || !matches!(b[5 + mn], b'-' | b'/' | b'.') {
+        return None;
+    }
+    let (d, dn) = digits(6 + mn);
+    if dn == 0 {
+        return None;
+    }
+    let y = s[..4].parse::<i64>().ok()?;
+    let at = 6 + mn + dn;
+    if at == b.len() {
+        return Some(make_ms(y, m, d, 0, 0, 0));
+    }
+    if !matches!(b[at], b' ' | b'T') {
+        return None;
+    }
+    let (hh, hn) = digits(at + 1);
+    let colon = at + 1 + hn;
+    if hn == 0 || colon + 3 > b.len() || b[colon] != b':' || !b[colon + 1].is_ascii_digit() || !b[colon + 2].is_ascii_digit() {
+        return None;
+    }
+    let mm = i64::from(b[colon + 1] - b'0') * 10 + i64::from(b[colon + 2] - b'0');
+    let end = colon + 3;
+    if end == b.len() {
+        return Some(make_ms(y, m, d, hh, mm, 0));
+    }
+    if b[end] == b':' && end + 3 == b.len() && b[end + 1].is_ascii_digit() && b[end + 2].is_ascii_digit() {
+        let ss = i64::from(b[end + 1] - b'0') * 10 + i64::from(b[end + 2] - b'0');
+        return Some(make_ms(y, m, d, hh, mm, ss));
+    }
+    None
+}
+
 pub fn parse_text_ms(raw: &str, day_first_locale: bool) -> Option<i64> {
     let s = raw.trim_matches(char::is_whitespace);
     if s.is_empty() {
         return None;
+    }
+    if let Some(done) = iso_fast(s) {
+        return done;
     }
     let n = |c: &regex::Captures, i: usize| c.get(i).map(|g| g.as_str().parse::<i64>().unwrap_or(0)).unwrap_or(0);
     let p = date_patterns();

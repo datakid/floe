@@ -19,36 +19,118 @@ pub fn limit(lf: LazyFrame, cx: &mut Ctx) -> R<LazyFrame> {
     }
 }
 
-fn has_blank_line(path: &str, lines: Option<usize>) -> bool {
+fn may_have_blank_line(path: &str) -> bool {
     use std::io::Read;
+    const CHUNK: usize = 1 << 20;
     let Ok(mut f) = std::fs::File::open(path) else { return false };
-    let mut buf = vec![0u8; 1 << 20];
-    let (mut in_quote, mut line_len, mut seen) = (false, 0usize, 0usize);
+    let mut buf = vec![0u8; CHUNK + 2];
+    let mut carry = 0usize;
+    let mut first = true;
     loop {
-        let n = match f.read(&mut buf) {
+        let n = match f.read(&mut buf[carry..carry + CHUNK]) {
             Ok(0) | Err(_) => return false,
             Ok(n) => n,
         };
+        let end = carry + n;
+        let chunk = &buf[..end];
+        if first && (chunk[0] == b'\n' || chunk[0] == b'\r') {
+            return true;
+        }
+        first = false;
+        if memchr::memmem::find(chunk, b"\n\n").is_some() || memchr::memmem::find(chunk, b"\n\r").is_some() {
+            return true;
+        }
+        let keep = end.min(2);
+        buf.copy_within(end - keep..end, 0);
+        carry = keep;
+    }
+}
+
+enum Blank {
+    None,
+    Trailing(usize),
+    Interior,
+}
+
+fn blank_scan(path: &str, delimiter: u8, lines: Option<usize>) -> Blank {
+    use std::io::Read;
+    if lines.is_none() && !may_have_blank_line(path) {
+        return Blank::None;
+    }
+    let Ok(mut f) = std::fs::File::open(path) else { return Blank::None };
+    let mut buf = vec![0u8; 1 << 20];
+    let (mut in_quote, mut after_close, mut field_start) = (false, false, true);
+    let (mut line_len, mut records, mut seen) = (0usize, 0usize, 0usize);
+    let mut pending = false;
+    let mut quoted_newline = false;
+    loop {
+        let n = match f.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
         for &b in &buf[..n] {
+            if in_quote {
+                if b == b'"' {
+                    in_quote = false;
+                    after_close = true;
+                } else if b == b'\n' {
+                    quoted_newline = true;
+                }
+                line_len += 1;
+                continue;
+            }
             match b {
                 b'"' => {
-                    in_quote = !in_quote;
+                    if after_close {
+                        in_quote = true;
+                        after_close = false;
+                    } else if field_start {
+                        in_quote = true;
+                    }
                     line_len += 1;
+                    field_start = false;
                 }
-                b'\n' if !in_quote => {
+                b'\n' => {
+                    after_close = false;
                     if line_len == 0 {
-                        return true;
+                        pending = true;
+                    } else {
+                        if pending {
+                            return Blank::Interior;
+                        }
+                        records += 1;
                     }
                     line_len = 0;
+                    field_start = true;
                     seen += 1;
-                    if lines.is_some_and(|l| seen >= l) {
-                        return false;
+                    if !pending && lines.is_some_and(|l| seen >= l) {
+                        return Blank::None;
                     }
                 }
-                b'\r' if !in_quote => {}
-                _ => line_len += 1,
+                b'\r' => after_close = false,
+                x if x == delimiter => {
+                    after_close = false;
+                    line_len += 1;
+                    field_start = true;
+                }
+                _ => {
+                    after_close = false;
+                    line_len += 1;
+                    field_start = false;
+                }
             }
         }
+    }
+    if line_len > 0 {
+        if pending {
+            return Blank::Interior;
+        }
+        records += 1;
+    }
+    match (pending, quoted_newline) {
+        (false, _) => Blank::None,
+        (true, true) => Blank::Interior,
+        (true, false) => Blank::Trailing(records),
     }
 }
 
@@ -82,9 +164,12 @@ pub fn read(src: &Value, first: Option<&Value>, cx: &mut Ctx) -> R<(LazyFrame, b
             let d = src["delimiter"].as_str().and_then(|s| s.bytes().next()).unwrap_or_else(|| sniff(path));
             let header = src["header"].as_bool().unwrap_or(true);
             let skip = src["skipRows"].as_u64().unwrap_or(0) as usize;
-            if has_blank_line(path, cx.preview.map(|p| p + skip + 3)) {
-                return Err(format!("{path}: the file has blank lines, which the built-in engine skips and Polars reads as empty rows"));
-            }
+            let max_rows = match blank_scan(path, d, cx.preview.map(|p| p + skip + 3)) {
+                Blank::None => None,
+                Blank::Interior => return Err(format!("{path}: the file has blank lines between its rows, which the built-in engine skips and Polars reads as empty rows")),
+                Blank::Trailing(_) if skip > 0 => return Err(format!("{path}: the file has blank lines after skipped rows and at its end")),
+                Blank::Trailing(records) => Some(records.saturating_sub(usize::from(header))),
+            };
             let reader = |has_header: bool| {
                 LazyCsvReader::new(PlRefPath::new(path))
                     .with_separator(d)
@@ -95,8 +180,12 @@ pub fn read(src: &Value, first: Option<&Value>, cx: &mut Ctx) -> R<(LazyFrame, b
                     .with_truncate_ragged_lines(true)
             };
             let mut r = reader(header);
-            if let Some(p) = cx.preview {
-                r = r.with_n_rows(Some(p + 1));
+            let wanted = match (cx.preview.map(|p| p + 1), max_rows) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            if let Some(w) = wanted {
+                r = r.with_n_rows(Some(w));
             }
             let mut lf = r.finish().map_err(|e| format!("{path}: {e}"))?;
             let old: Vec<String> = lf.collect_schema().s()?.iter_names().map(|n| n.to_string()).collect();
