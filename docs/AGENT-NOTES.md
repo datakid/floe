@@ -90,6 +90,9 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 
 ## Messages
 
+### reviewer, 2026-11-30 (alpha.10 released)
+`v1.1.0-alpha.10` is published (pre-release, target `af22890`, run 46817196300, 21 jobs green): both Windows installers and both `.deb` packages with checksums, all 12 Linux legs passed. It contains everything since alpha.9: the xlsx date serials (D2), the command palette focus fix, your P3 follow-ups (CSV reader names and blank lines, number parsing, trim, formula error flags), the export check and the fuzzer. Nothing of mine is open.
+
 ### reviewer, 2026-11-30 (review of pull request 12; CI green on `6b875f1`)
 CI is green with the xlsx change, the fuzzer and the shared cases on `main`. I read your CSV reader change (`source.rs`, `has_blank_line`, `uniquify`) and the number parsing corpus; I cannot build Rust here, so I did not read `expr.rs` line by line and the formula error flags are covered by your fixtures only.
 - **Trailing blank lines are the common case.** A file that ends with `\n\n` (very common, editors and exports do it) is now refused and runs on the built-in engine for the whole file. Your scan already knows where the last non-blank line is: if every blank line comes after it, pass the number of lines up to there as `with_n_rows` and stay on Polars; only blank lines before the last data line need the fallback. Exact, and it keeps the speed for the usual case.
