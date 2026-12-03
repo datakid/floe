@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { checkCases } from './parity-check-cases.mjs';
+import { fuzzCases } from './fuzz-cases.mjs';
 import { readTable, firstDifference } from './export-compare.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,40 +13,20 @@ const seed = Number(option('seed', Date.now() % 1000000000)) >>> 0;
 const count = Number(option('count', 40));
 const longest = Number(option('steps', 3));
 
-const random = (() => {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-})();
-const pick = (list) => list[Math.floor(random() * list.length)];
-
 const run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd: cwd || root, encoding: 'utf8', maxBuffer: 1 << 28 });
 const dir = mkdtempSync(join(tmpdir(), 'floe-fuzz-'));
 const data = join(dir, 'data');
 mkdirSync(data);
 
-const base = checkCases(root);
+const base = fuzzCases(root, { seed, count, steps: longest });
 for (const [name, content] of Object.entries(base.files)) writeFileSync(join(data, name), content);
-const skipTypes = new Set(['Source', 'Append', 'Merge', 'CustomSql', 'Checkpoint', 'KeepErrors', 'RemoveErrors', 'ReplaceErrors']);
-const pool = base.cases.filter(([, kind, target]) => !target && kind && !Array.isArray(kind) && kind.type && !skipTypes.has(kind.type));
-
-const pipelines = [];
-for (let i = 0; i < count; i++) {
-  const length = 2 + Math.floor(random() * (longest - 1));
-  const steps = [];
-  for (let k = 0; k < length; k++) steps.push(pick(pool));
-  pipelines.push({ name: `fz_${seed}_${i}`, steps });
-}
+const pipelines = base.cases.map(([name, kinds]) => ({ name, kinds }));
 
 const projectOf = (list) => ({
   name: 'Fuzz',
   settings: { previewRows: 1000, locale: 'en-US' },
   params: [],
-  queries: list.map((p, i) => ({ id: 'q' + i, name: p.name, load: { target: 'csv' }, steps: [base.src, base.ct].concat(p.steps.map((s) => s[1])).map((kind, j) => ({ id: 's' + j, name: j === 0 ? 'Source' : 'Step', kind })) })),
+  queries: list.map((p, i) => ({ id: 'q' + i, name: p.name, load: { target: 'csv' }, steps: [base.src, base.ct].concat(p.kinds).map((kind, j) => ({ id: 's' + j, name: j === 0 ? 'Source' : 'Step', kind })) })),
 });
 
 const projectFile = join(dir, 'fuzz.floe');
@@ -57,7 +37,7 @@ for (const line of built.stderr.split('\n')) { const m = /^✗ ([^:]+):/.exec(li
 if (built.status !== 0 && !rejected.size) { console.error(built.stdout + built.stderr); process.exit(2); }
 
 const live = pipelines.filter((p) => !rejected.has(p.name));
-const describe = (p) => p.steps.map((s) => s[0]).join(' -> ');
+const describe = (p) => base.labels.get(p.name);
 const findings = [];
 const crashes = new Set();
 let known = 0;
