@@ -48,6 +48,11 @@ pub fn is_blank(e: Expr) -> Expr {
     )
 }
 
+pub fn div(a: Expr, b: Expr) -> Expr {
+    let guard = a.clone() * lit(0.0);
+    a / (b + guard)
+}
+
 pub fn dmy(locale: &str) -> bool {
     matches!(locale, "en-GB" | "de-DE" | "fr-FR")
 }
@@ -598,7 +603,7 @@ fn bin(n: &Value, cx: &Cx) -> R<(Expr, K)> {
                 "*" => (x * y, K::Num),
                 "/" => {
                     let yf = y.cast(DataType::Float64);
-                    (when(yf.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Float64)).otherwise(x.cast(DataType::Float64) / yf), K::Num)
+                    (when(yf.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Float64)).otherwise(div(x.cast(DataType::Float64), yf)), K::Num)
                 }
                 o => return Err(format!("Operator {o} isn't supported by Polars")),
             }
@@ -784,7 +789,7 @@ fn call(n: &Value, cx: &Cx) -> R<(Expr, K)> {
         }
         "Number.IntegerDivide" => {
             let (x, y) = (num(0)?.cast(DataType::Float64), num(1)?.cast(DataType::Float64));
-            (when(y.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Int64)).otherwise(i64e((x / y).floor())), K::Num)
+            (when(y.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Int64)).otherwise(i64e(div(x, y).floor())), K::Num)
         }
         "Number.Log" => {
             let x = num(0)?.cast(DataType::Float64);

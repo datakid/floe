@@ -200,6 +200,10 @@ const CASES = [
   ["formula errors: coalesce sees through errors", 'orders.csv', [types, {type: "AddColumn", name: "c", formula: "Coalesce([price] * 2, 0)"}]],
   ["formula errors: a null argument stops the check before a later error", 'orders.csv', [types, {type: "AddColumn", name: "n", formula: "Number.Round([discount] + 1 / 0, 1)"}]],
   ["formula errors: errors travel through text and comparison", 'orders.csv', [types, {type: "AddColumn", name: "s", formula: "Text.From([price]) & \"-\" & Text.From([qty])"}, {type: "AddColumn", name: "g", formula: "[price] > 5"}, {type: "RemoveErrors", cols: ["g"]}]],
+  ["division by a literal is exact division", 'orders.csv', [types, {type: "AddColumn", name: "tenth", formula: "[qty] / 10"}, {type: "AddColumn", name: "text", formula: "Text.From([qty] / 10)"}, {type: "AddColumn", name: "is_three_tenths", formula: "[qty] / 10 = 0.3"}]],
+  ["whole division by a literal", 'orders.csv', [types, {type: "AddColumn", name: "w", formula: "Number.IntegerDivide([qty] * 7, 7)"}, {type: "AddColumn", name: "w3", formula: "Number.IntegerDivide([qty] * 3, 3)"}]],
+  ["round then show the number as text", 'orders.csv', [types, {type: "RoundNumbers", cols: ["price"], digits: 1}, {type: "AddColumn", name: "t", formula: "Text.From([price])"}, {type: "AddColumn", name: "eq", formula: "[price] = 3.9"}]],
+  ["percent of total divides exactly", 'orders.csv', [types, {type: "Window", op: "pct_of_total", col: "qty", partition: [], name: "share"}, {type: "AddColumn", name: "t", formula: "Text.From([share])"}]],
   ['sql: preview runs on the sample', 'orders.csv', [types, { type: 'CustomSql', sql: "SELECT region, COUNT(*) AS n FROM self GROUP BY region ORDER BY region" }], undefined, { mode: 'preview', previewRows: 5 }],
   ['window lead, percent of total and moving average', 'orders.csv', [types, { type: 'Window', op: 'lead', col: 'qty', partition: ['region'], n: 1, name: 'nxt' }, { type: 'Window', op: 'pct_of_total', col: 'qty', partition: ['region'], name: 'share' }, { type: 'Window', op: 'moving_avg', col: 'price', partition: ['region'], orderBy: 'order_id', n: 3, name: 'avg3' }]],
   ['group by median, first, last and concatenate', 'orders.csv', [types, { type: 'GroupBy', keys: ['region'], aggs: [{ fn: 'median', col: 'qty', name: 'med_qty' }, { fn: 'median', col: 'price', name: 'med_price' }, { fn: 'first', col: 'status', name: 'first_status' }, { fn: 'last', col: 'customer_id', name: 'last_cust' }, { fn: 'concat', col: 'customer_id', sep: ', ', name: 'custs' }] }]],
@@ -245,6 +249,25 @@ const q0 = { id: 'q0', name: 'q0', load: { target: 'none' }, steps: [CHECK.src, 
 const ALL = CASES.map(([label, input, steps, csv, opts]) => ({ label, kinds: [srcOf(input, csv)].concat(steps), opts, optional: false }))
   .concat(SOURCES.cases.map(([label, kinds]) => ({ label, kinds, opts: undefined, optional: true })))
   .concat(CHECK.cases.map(([name, kind]) => ({ label: 'check: ' + name, kinds: Array.isArray(kind) && kind[0].type === 'Source' ? kind : [CHECK.src, CHECK.ct].concat(kind), opts: undefined, optional: true })));
+const fuzzEntries = () => {
+  const seeds = (process.env.FUZZ_SEEDS || '1,2,3').split(',').filter(Boolean).map(Number);
+  const count = Number(process.env.FUZZ_COUNT || 60), longest = Number(process.env.FUZZ_STEPS || 3);
+  const pool = CHECK.cases.filter(([name, kind]) => kind && !(Array.isArray(kind) && kind[0].type === 'Source') && !/^unpivot_(keep_nulls|values_only)$/.test(name));
+  const out = [];
+  for (const seed of seeds) {
+    let a = seed >>> 0;
+    const random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    for (let i = 0; i < count; i++) {
+      const length = 2 + Math.floor(random() * (longest - 1));
+      const picked = [];
+      for (let k = 0; k < length; k++) picked.push(pool[Math.floor(random() * pool.length)]);
+      const kinds = [CHECK.src, CHECK.ct].concat(...picked.map(([, kind]) => (Array.isArray(kind) ? kind : [kind])));
+      out.push({ label: 'fuzz ' + seed + '_' + i + ': ' + picked.map(([name]) => name).join(' -> '), kinds, opts: undefined, optional: true });
+    }
+  }
+  return out;
+};
+if (!process.env.FUZZ_OFF) ALL.push(...fuzzEntries());
 const skipped = [];
 const FALLS_BACK = new Set(['check: unpivot', 'check: floe_unpivot', 'source: blank lines']);
 const KNOWN_DIFFERENT = new Map([['check: unpivot_keep_nulls', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app'], ['check: unpivot_values_only', 'unpivot of whole numbers and decimals types the value column number on Polars and any in the app']]);
@@ -272,7 +295,7 @@ for (const { label, kinds, opts, optional } of ALL) {
     profiles[c] = deepWire(E.profile(r.table, c));
     distinct[c] = deepWire(E.distinctValues(r.table, c, 1000));
   }
-  fixtures.push({ name: label, mode, previewRows, plan: low.plan, expectError: FALLS_BACK.has(label), expected: { n: r.table.n, schema: r.table.schema(), rows: r.table.toRows(200).map((row) => row.map(wire)), profiles, distinct } });
+  fixtures.push({ name: label, mode, previewRows, plan: low.plan, expectError: FALLS_BACK.has(label), fuzz: label.startsWith('fuzz '), expected: { n: r.table.n, schema: r.table.schema(), rows: r.table.toRows(200).map((row) => row.map(wire)), profiles, distinct } });
 }
 
 const dateCorpus = () => {
