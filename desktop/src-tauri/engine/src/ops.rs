@@ -481,7 +481,7 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
             Ok(lf.with_columns(
                 cols.iter()
                     .filter(|c| crate::is_num(s.get(c.as_str()).unwrap()))
-                    .map(|c| { let x = col(c.as_str()).cast(DataType::Float64); let f = 10f64.powi(d as i32); let r = (x * lit(f) + lit(0.5)).floor() / lit(f); if d == 0 { r.cast(DataType::Int64) } else { r } }.alias(c.as_str()))
+                    .map(|c| { let x = col(c.as_str()).cast(DataType::Float64); let f = 10f64.powi(d as i32); let r = expr::div((x * lit(f) + lit(0.5)).floor(), lit(f)); if d == 0 { r.cast(DataType::Int64) } else { r } }.alias(c.as_str()))
                     .collect::<Vec<_>>(),
             ))
         }
@@ -512,8 +512,10 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
             }
             let flag = expr::eval_errors(&op["expr"], &s, locale)?;
             let lf = lf.with_column(e.alias(name.as_str()));
+            let stale = s.get(err_name(&name).as_str()).is_some();
             Ok(match flag {
                 Some(f) => lf.with_column(f.fill_null(lit(false)).alias(err_name(&name).as_str())),
+                None if stale => lf.drop(by_name([err_name(&name)], false, false)),
                 None => lf,
             })
         }
@@ -820,6 +822,7 @@ fn join(lf: LazyFrame, op: &Value, s: &Schema, cx: &mut Ctx) -> R<LazyFrame> {
     let prefix = st(op, "prefix");
     let mut existing: HashSet<String> = left_names.iter().cloned().collect();
     let mut out_names = Vec::new();
+    let mut out_flags: Vec<String> = Vec::new();
     let mut rsel: Vec<Expr> = vec![col("__rr")];
     for (i, (_, r)) in on.iter().enumerate() {
         let e = if op["castKeys"].as_bool().unwrap_or(false) { text_of(col(r.as_str()), kind_of(rs.get(r.as_str()).unwrap())) } else { col(r.as_str()) };
@@ -829,10 +832,14 @@ fn join(lf: LazyFrame, op: &Value, s: &Schema, cx: &mut Ctx) -> R<LazyFrame> {
         let nm = unique_name(&if prefix.is_empty() { c.clone() } else { format!("{prefix}.{c}") }, &existing);
         existing.insert(nm.clone());
         rsel.push(col(c.as_str()).alias(nm.as_str()));
+        if rs.get(err_name(c).as_str()).is_some() {
+            rsel.push(col(err_name(c).as_str()).alias(err_name(&nm).as_str()));
+            out_flags.push(err_name(&nm));
+        }
         out_names.push(nm);
     }
     let right = right.with_row_index("__rr", None).select(rsel);
-    let left = drop_errs(lf, s).with_row_index("__lr", None);
+    let left = select_names(lf, &with_errs(s, &left_names)).with_row_index("__lr", None);
     let joined = if how == "cross" {
         left.cross_join(right, None)
     } else {
@@ -856,8 +863,14 @@ fn join(lf: LazyFrame, op: &Value, s: &Schema, cx: &mut Ctx) -> R<LazyFrame> {
             _ => sel.push(col(n.as_str())),
         }
     }
+    for n in &left_names {
+        if s.get(err_name(n).as_str()).is_some() {
+            sel.push(col(err_name(n).as_str()).fill_null(lit(false)).alias(err_name(n).as_str()));
+        }
+    }
     if how != "semi" && how != "anti" {
         sel.extend(out_names.iter().map(|n| col(n.as_str())));
+        sel.extend(out_flags.iter().map(|f| col(f.as_str()).fill_null(lit(false)).alias(f.as_str())));
     }
     let order: Vec<&str> = if how == "semi" || how == "anti" { vec!["__lr"] } else { vec!["__lr", "__rr"] };
     Ok(joined.sort(order, SortMultipleOptions::default().with_nulls_last(true).with_maintain_order(true)).select(sel))
@@ -924,7 +937,7 @@ fn window(lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
         }
         "lag" => x().shift(lit(n)),
         "lead" => x().shift(lit(-n)),
-        "pct_of_total" => { let t = num().sum(); when(t.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Float64)).otherwise(num() / t) }
+        "pct_of_total" => { let t = num().sum(); when(t.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Float64)).otherwise(expr::div(num(), t)) }
         "moving_avg" => {
             let n = n.min(500);
             let sum = (0..n).map(|k| num().shift(lit(k)).fill_null(lit(0.0))).reduce(|a, b| a + b).unwrap();
