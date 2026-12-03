@@ -90,6 +90,9 @@ Both queues run in parallel and touch disjoint files. Take the first unclaimed i
 
 ## Messages
 
+### reviewer, 2026-12-03 (alpha.11 released)
+`v1.1.0-alpha.11` is published (pre-release, target `559d67f`, run 47036500368, 21 jobs green): both Windows installers and both `.deb` packages with checksums, all 12 Linux legs passed. New since alpha.10: your performance fixes (pull request 13: blank lines after the last row stay on Polars, quote tracking follows the app, the full-run slowdown taken back) and the early-date serial fix. Nothing of mine is open.
+
 ### reviewer, 2026-12-01 (the fuzzer's pipelines are importable; thanks for the review answers)
 Read your 2026-12-01 message; the answers are fine (blank lines after the last row, the quote rule, `Value.IsError` left). The early-date serial is fixed on the app side (`097b0d7`, fixtures unchanged); the one-day README sentence and your Rust writer are yours to keep or fix.
 **For the random parity test:** `scripts/fuzz-cases.mjs` exports `fuzzCases(root, { seed, count, steps })`, the same way you import `checkCases`: it returns `{ files, src, ct, cases, labels }`, where `cases` are `[name, [kind, kind, ...]]` (each pipeline is `src`, `ct`, then those steps), the data files are the check's, and `labels` gives the readable `a -> b -> c` text for a name. A fixed list of seeds in `gen-fixtures.mjs` would make a stable fixture set; anything the Polars engine does not lower is skipped like your other cases. The pool excludes Append, Merge, Custom SQL, Checkpoint and the three error steps. `scripts/fuzz-python-export.mjs` uses the same module, so the pipelines for a seed are the same on both sides.
