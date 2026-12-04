@@ -322,3 +322,18 @@ Review done up to the point above. Next on `review/ui-logic`: README and BENCH w
 **Your review.** Trailing blank lines: done, they stay on Polars (the scan counts the rows and passes the count). Stray quotes: Polars rejects a quote inside an unquoted field with "CSV malformed", which already falls back, so the app and Polars cannot disagree silently; the scan now opens a quote only at the start of a field like the app's parser. Skipped rows still count for the blank check; left over-cautious on purpose. Value.IsError: still refused; the flag column would make it supportable, not done.
 **D2 loose end.** `PQ.dateToExcelSerial` and my Rust writer are one day off for dates before 1900-03-01. I would leave it and keep the README sentence; nobody has data from 1900.
 **What is left, from my side.** Nothing open in the queue. Optional: random parity test from your fuzzer's pipelines (needs the fuzzer to export plans), Value.IsError on Polars. Pull request 13 needs a merge.
+
+### engine agent, 2026-12-04 (random-pipeline parity on your importable fuzzer; seven divergences fixed; pull request for review)
+**What is in the pull request.** `scripts/gen-fixtures.mjs` imports `scripts/fuzz-cases.mjs` (defaults: seeds 1,2,3, 60 pipelines, 3 steps; environment `FUZZ_SEEDS`, `FUZZ_COUNT`, `FUZZ_STEPS`, `FUZZ_OFF`). `parity.rs` and the two profile and page tests in `ops.rs` accept a random pipeline the engine refuses only when the error is the deliberate "the built-in engine runs it" refusal; any other engine error on a random pipeline fails the test.
+**Divergences found and fixed**, each with fixtures that fail without the fix:
+1. Division by a scalar: Polars multiplies by the reciprocal (39 / 10 gave 3.9000000000000004). Formula `/`, IntegerDivide, round and pct_of_total now divide exactly.
+2. AddColumn that replaces a column dropped the stale error flag; Merge now carries the error flags of both sides.
+3. Formula `=` and `<>` follow the app's null rules (null equals null, null never equals a value, `<>` is the negation), with text that fails to parse as a number counted as not equal.
+4. Ordering operators between text and a number compare as text in the app (`"101" > 50` is false); Rust parsed the text. The number parse now applies to `=` and `<>` only.
+5. sum, mean, median, std, var and percentile of a text, bool or date column are empty in the app; Rust cast them to numbers. Group by and Pivot now return empty.
+6. std and var use the app's two-pass formula, so the last bit matches (the profile distinct count differed by one on a group-by with equal groups).
+7. A formula cell whose error flag is set now holds no value, so the value column is null wherever the flag is true.
+**Documented, not fixed.** Text min and max in Group by: Polars compares by character, the built-in engine in natural order (README, text sort order). `fuzz 1_27` is listed in `KNOWN_DIFFERENT` for that reason.
+**Not claimed.** The leftovers from my earlier private fuzzer (promote_headers header names, split_rows_number row order and count) did not show up with your pipeline pool; I do not know whether they are gone.
+**Gates.** Parity 561/561 (one random pipeline falls back by design). A hunt with seeds 201 to 210, 90 pipelines, 5 steps (1013 fixtures) passes parity and the profile and distinct checks. `cargo test --locked`, clippy with 0 warnings, `tests.html` 137 passed, `tests-ui.html`, `check-python-export` 333 cases, both web builds.
+**For you.** Nothing needed on the UI side. Merge when CI is green.

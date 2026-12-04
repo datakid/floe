@@ -48,6 +48,11 @@ pub fn is_blank(e: Expr) -> Expr {
     )
 }
 
+pub fn div(a: Expr, b: Expr) -> Expr {
+    let guard = a.clone() * lit(0.0);
+    a / (b + guard)
+}
+
 pub fn dmy(locale: &str) -> bool {
     matches!(locale, "en-GB" | "de-DE" | "fr-FR")
 }
@@ -507,6 +512,7 @@ fn compare(op: &str, a: Arg, b: Arg, cx: &Cx) -> Expr {
             _ => lit(NULL).cast(DataType::Boolean),
         };
     }
+    let (an, bn) = (ea.clone().is_null(), eb.clone().is_null());
     let fix_date = |raw: &Option<String>, kd: K| -> Option<Expr> {
         let (v, is_dt) = parse_iso(raw.as_deref()?)?;
         Some(match (kd, is_dt) {
@@ -528,10 +534,11 @@ fn compare(op: &str, a: Arg, b: Arg, cx: &Cx) -> Expr {
             ka2 = kb;
         }
     }
-    if ka2 == K::Num && kb2 == K::Text {
+    let eq_op = matches!(op, "=" | "<>");
+    if eq_op && ka2 == K::Num && kb2 == K::Text {
         eb = num_from_text(eb, cx.locale);
         kb2 = K::Num;
-    } else if kb2 == K::Num && ka2 == K::Text {
+    } else if eq_op && kb2 == K::Num && ka2 == K::Text {
         ea = num_from_text(ea, cx.locale);
         ka2 = K::Num;
     }
@@ -543,9 +550,14 @@ fn compare(op: &str, a: Arg, b: Arg, cx: &Cx) -> Expr {
         ea = text_of(ea, ka2);
         eb = text_of(eb, kb2);
     }
+    let same = || {
+        when(an.clone().or(bn.clone()))
+            .then(an.clone().eq(bn.clone()))
+            .otherwise(ea.clone().eq(eb.clone()).fill_null(lit(false)))
+    };
     match op {
-        "=" => ea.eq(eb),
-        "<>" => ea.neq(eb),
+        "=" => same(),
+        "<>" => same().not(),
         "<" => ea.lt(eb),
         ">" => ea.gt(eb),
         "<=" => ea.lt_eq(eb),
@@ -598,7 +610,7 @@ fn bin(n: &Value, cx: &Cx) -> R<(Expr, K)> {
                 "*" => (x * y, K::Num),
                 "/" => {
                     let yf = y.cast(DataType::Float64);
-                    (when(yf.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Float64)).otherwise(x.cast(DataType::Float64) / yf), K::Num)
+                    (when(yf.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Float64)).otherwise(div(x.cast(DataType::Float64), yf)), K::Num)
                 }
                 o => return Err(format!("Operator {o} isn't supported by Polars")),
             }
@@ -784,7 +796,7 @@ fn call(n: &Value, cx: &Cx) -> R<(Expr, K)> {
         }
         "Number.IntegerDivide" => {
             let (x, y) = (num(0)?.cast(DataType::Float64), num(1)?.cast(DataType::Float64));
-            (when(y.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Int64)).otherwise(i64e((x / y).floor())), K::Num)
+            (when(y.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Int64)).otherwise(i64e(div(x, y).floor())), K::Num)
         }
         "Number.Log" => {
             let x = num(0)?.cast(DataType::Float64);

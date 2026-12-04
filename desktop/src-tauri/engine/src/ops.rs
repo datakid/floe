@@ -481,7 +481,7 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
             Ok(lf.with_columns(
                 cols.iter()
                     .filter(|c| crate::is_num(s.get(c.as_str()).unwrap()))
-                    .map(|c| { let x = col(c.as_str()).cast(DataType::Float64); let f = 10f64.powi(d as i32); let r = (x * lit(f) + lit(0.5)).floor() / lit(f); if d == 0 { r.cast(DataType::Int64) } else { r } }.alias(c.as_str()))
+                    .map(|c| { let x = col(c.as_str()).cast(DataType::Float64); let f = 10f64.powi(d as i32); let r = expr::div((x * lit(f) + lit(0.5)).floor(), lit(f)); if d == 0 { r.cast(DataType::Int64) } else { r } }.alias(c.as_str()))
                     .collect::<Vec<_>>(),
             ))
         }
@@ -511,9 +511,14 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
                 e = e.cast(DataType::String);
             }
             let flag = expr::eval_errors(&op["expr"], &s, locale)?;
+            if let Some(f) = &flag {
+                e = when(f.clone().fill_null(lit(false)).not()).then(e).otherwise(lit(NULL));
+            }
             let lf = lf.with_column(e.alias(name.as_str()));
+            let stale = s.get(err_name(&name).as_str()).is_some();
             Ok(match flag {
                 Some(f) => lf.with_column(f.fill_null(lit(false)).alias(err_name(&name).as_str())),
+                None if stale => lf.drop(by_name([err_name(&name)], false, false)),
                 None => lf,
             })
         }
@@ -555,15 +560,18 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
                 }
                 let e = col(c.as_str());
                 let num = || e.clone().cast(DataType::Float64);
-                let x = match f.as_str() {
+                let numeric_agg = matches!(f.as_str(), "sum" | "mean" | "median" | "std" | "var" | "percentile");
+                let x = if numeric_agg && !crate::is_num(s.get(c.as_str()).unwrap()) {
+                    lit(NULL).cast(DataType::Float64)
+                } else { match f.as_str() {
                     "count_rows" => len().cast(DataType::Int64),
                     "count" => e.count().cast(DataType::Int64),
                     "count_distinct" => e.drop_nulls().n_unique().cast(DataType::Int64),
                     "sum" => if crate::is_int(s.get(c.as_str()).unwrap()) { e.sum() } else { num().sum() },
                     "mean" => num().mean(),
                     "median" => num().median(),
-                    "std" => num().std(1),
-                    "var" => num().var(1),
+                    "std" => two_pass_var(num()).sqrt(),
+                    "var" => two_pass_var(num()),
                     "mode" => e.clone().drop_nulls().mode(true).sort(SortOptions::default()).first(),
                     "percentile" => num().quantile(lit(a["p"].as_f64().unwrap_or(50.0).clamp(0.0, 100.0) / 100.0), QuantileMethod::Linear),
                     "min" => e.min(),
@@ -572,7 +580,7 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
                     "last" => e.last(),
                     "concat" => display_of(e, kind_of(s.get(c.as_str()).unwrap())).drop_nulls().str().join(&st(&a, "sep"), true),
                     o => return Err(format!("Unknown aggregation {o}")),
-                };
+                } };
                 aggs.push(x.alias(name.as_str()));
             }
             let lf = drop_errs(lf, &s);
@@ -750,6 +758,13 @@ fn split(mut lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
     Ok(select_names(lf, &with_errs(s, &order)))
 }
 
+fn two_pass_var(v: Expr) -> Expr {
+    let n = v.clone().count().cast(DataType::Float64);
+    let d = v.clone() - v.mean();
+    let ss = (d.clone() * d).sum();
+    when(n.clone().gt(lit(1.0))).then(ss / (n - lit(1.0))).otherwise(lit(NULL).cast(DataType::Float64))
+}
+
 fn pivot(lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
     let on = st(op, "on");
     let on_dt = dtype(s, &on)?;
@@ -757,6 +772,10 @@ fn pivot(lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
     let values_int = match &values {
         Some(v) => crate::is_int(&dtype(s, v)?),
         None => false,
+    };
+    let values_num = match &values {
+        Some(v) => crate::is_num(&dtype(s, v)?),
+        None => true,
     };
     let names = visible(s);
     let index = if op["index"].is_null() { names.iter().filter(|n| **n != on && Some((*n).clone()) != values).cloned().collect() } else { strs(&op["index"]) };
@@ -779,13 +798,14 @@ fn pivot(lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
             Some(v) => {
                 let e = col(v.as_str()).filter(cond.clone());
                 match agg.as_str() {
+                    "sum" | "mean" | "median" | "std" | "var" if !values_num => lit(NULL).cast(DataType::Float64),
                     "sum" if values_int => e.sum(),
                     "sum" => e.cast(DataType::Float64).sum(),
                     "mean" => e.cast(DataType::Float64).mean(),
                     "median" => e.cast(DataType::Float64).median(),
                     "mode" => e.clone().drop_nulls().mode(true).sort(SortOptions::default()).first(),
-                    "std" => e.cast(DataType::Float64).std(1),
-                    "var" => e.cast(DataType::Float64).var(1),
+                    "std" => two_pass_var(e.cast(DataType::Float64)).sqrt(),
+                    "var" => two_pass_var(e.cast(DataType::Float64)),
                     "count_rows" => cond.clone().cast(DataType::Int64).sum(),
                     "min" => e.min(),
                     "max" => e.max(),
@@ -820,6 +840,7 @@ fn join(lf: LazyFrame, op: &Value, s: &Schema, cx: &mut Ctx) -> R<LazyFrame> {
     let prefix = st(op, "prefix");
     let mut existing: HashSet<String> = left_names.iter().cloned().collect();
     let mut out_names = Vec::new();
+    let mut out_flags: Vec<String> = Vec::new();
     let mut rsel: Vec<Expr> = vec![col("__rr")];
     for (i, (_, r)) in on.iter().enumerate() {
         let e = if op["castKeys"].as_bool().unwrap_or(false) { text_of(col(r.as_str()), kind_of(rs.get(r.as_str()).unwrap())) } else { col(r.as_str()) };
@@ -829,10 +850,14 @@ fn join(lf: LazyFrame, op: &Value, s: &Schema, cx: &mut Ctx) -> R<LazyFrame> {
         let nm = unique_name(&if prefix.is_empty() { c.clone() } else { format!("{prefix}.{c}") }, &existing);
         existing.insert(nm.clone());
         rsel.push(col(c.as_str()).alias(nm.as_str()));
+        if rs.get(err_name(c).as_str()).is_some() {
+            rsel.push(col(err_name(c).as_str()).alias(err_name(&nm).as_str()));
+            out_flags.push(err_name(&nm));
+        }
         out_names.push(nm);
     }
     let right = right.with_row_index("__rr", None).select(rsel);
-    let left = drop_errs(lf, s).with_row_index("__lr", None);
+    let left = select_names(lf, &with_errs(s, &left_names)).with_row_index("__lr", None);
     let joined = if how == "cross" {
         left.cross_join(right, None)
     } else {
@@ -856,8 +881,14 @@ fn join(lf: LazyFrame, op: &Value, s: &Schema, cx: &mut Ctx) -> R<LazyFrame> {
             _ => sel.push(col(n.as_str())),
         }
     }
+    for n in &left_names {
+        if s.get(err_name(n).as_str()).is_some() {
+            sel.push(col(err_name(n).as_str()).fill_null(lit(false)).alias(err_name(n).as_str()));
+        }
+    }
     if how != "semi" && how != "anti" {
         sel.extend(out_names.iter().map(|n| col(n.as_str())));
+        sel.extend(out_flags.iter().map(|f| col(f.as_str()).fill_null(lit(false)).alias(f.as_str())));
     }
     let order: Vec<&str> = if how == "semi" || how == "anti" { vec!["__lr"] } else { vec!["__lr", "__rr"] };
     Ok(joined.sort(order, SortMultipleOptions::default().with_nulls_last(true).with_maintain_order(true)).select(sel))
@@ -924,7 +955,7 @@ fn window(lf: LazyFrame, op: &Value, s: &Schema) -> R<LazyFrame> {
         }
         "lag" => x().shift(lit(n)),
         "lead" => x().shift(lit(-n)),
-        "pct_of_total" => { let t = num().sum(); when(t.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Float64)).otherwise(num() / t) }
+        "pct_of_total" => { let t = num().sum(); when(t.clone().eq(lit(0.0))).then(lit(NULL).cast(DataType::Float64)).otherwise(expr::div(num(), t)) }
         "moving_avg" => {
             let n = n.min(500);
             let sum = (0..n).map(|k| num().shift(lit(k)).fill_null(lit(0.0))).reduce(|a, b| a + b).unwrap();

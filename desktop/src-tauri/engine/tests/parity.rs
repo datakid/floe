@@ -52,6 +52,7 @@ fn parity_with_builtin_engine() {
     }
     let dir = dir.to_string_lossy().replace('\\', "/");
     let mut failures = Vec::new();
+    let mut fell_back = 0usize;
     for case in fx["fixtures"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let mut plan = case["plan"].clone();
@@ -67,7 +68,9 @@ fn parity_with_builtin_engine() {
                 r
             }
             Err(e) => {
-                if !expects_error || e.trim().is_empty() {
+                if case["fuzz"].as_bool().unwrap_or(false) && e.contains("the built-in engine runs it") {
+                    fell_back += 1;
+                } else if !expects_error || e.trim().is_empty() {
                     failures.push(format!("{name}: engine error: {e}"));
                 }
                 continue;
@@ -91,6 +94,6 @@ fn parity_with_builtin_engine() {
         }
     }
     let total = fx["fixtures"].as_array().unwrap().len();
-    eprintln!("parity: {}/{} fixtures match the built-in engine", total - failures.len(), total);
+    eprintln!("parity: {}/{} fixtures match the built-in engine ({} random pipelines fell back to it)", total - failures.len(), total, fell_back);
     assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
 }
