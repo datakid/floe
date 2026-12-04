@@ -68,9 +68,9 @@ fn parity_with_builtin_engine() {
                 r
             }
             Err(e) => {
-                if case["fuzz"].as_bool().unwrap_or(false) {
+                if case["fuzz"].as_bool().unwrap_or(false) && e.contains("the built-in engine runs it") {
                     fell_back += 1;
-                } else if !expects_error && !e.contains("the built-in engine runs it") {
+                } else if !expects_error || e.trim().is_empty() {
                     failures.push(format!("{name}: engine error: {e}"));
                 }
                 continue;

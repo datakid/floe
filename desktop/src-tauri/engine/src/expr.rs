@@ -512,6 +512,7 @@ fn compare(op: &str, a: Arg, b: Arg, cx: &Cx) -> Expr {
             _ => lit(NULL).cast(DataType::Boolean),
         };
     }
+    let (an, bn) = (ea.clone().is_null(), eb.clone().is_null());
     let fix_date = |raw: &Option<String>, kd: K| -> Option<Expr> {
         let (v, is_dt) = parse_iso(raw.as_deref()?)?;
         Some(match (kd, is_dt) {
@@ -533,10 +534,11 @@ fn compare(op: &str, a: Arg, b: Arg, cx: &Cx) -> Expr {
             ka2 = kb;
         }
     }
-    if ka2 == K::Num && kb2 == K::Text {
+    let eq_op = matches!(op, "=" | "<>");
+    if eq_op && ka2 == K::Num && kb2 == K::Text {
         eb = num_from_text(eb, cx.locale);
         kb2 = K::Num;
-    } else if kb2 == K::Num && ka2 == K::Text {
+    } else if eq_op && kb2 == K::Num && ka2 == K::Text {
         ea = num_from_text(ea, cx.locale);
         ka2 = K::Num;
     }
@@ -548,9 +550,14 @@ fn compare(op: &str, a: Arg, b: Arg, cx: &Cx) -> Expr {
         ea = text_of(ea, ka2);
         eb = text_of(eb, kb2);
     }
+    let same = || {
+        when(an.clone().or(bn.clone()))
+            .then(an.clone().eq(bn.clone()))
+            .otherwise(ea.clone().eq(eb.clone()).fill_null(lit(false)))
+    };
     match op {
-        "=" => ea.eq(eb),
-        "<>" => ea.neq(eb),
+        "=" => same(),
+        "<>" => same().not(),
         "<" => ea.lt(eb),
         ">" => ea.gt(eb),
         "<=" => ea.lt_eq(eb),
