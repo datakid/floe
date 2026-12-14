@@ -1,4 +1,4 @@
-const VERSION = 'floe-1.1.0-dev';
+const VERSION = 'floe-1.2.0-dev';
 const SHARE_CACHE = 'floe-share';
 const CORE = [
   './',

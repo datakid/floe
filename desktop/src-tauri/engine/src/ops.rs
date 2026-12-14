@@ -268,6 +268,14 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
                 "top" => lf.limit(n as IdxSize),
                 "bottom" => lf.tail(n as IdxSize),
                 "range" => lf.slice(off as i64, n as IdxSize),
+                "reverse" => lf.reverse(),
+                "remove_range" if n == 0 => lf,
+                "remove_range" => {
+                    let pos = int_range(lit(0i64), len().cast(DataType::Int64), 1, DataType::Int64);
+                    let end = off.saturating_add(n).min(i64::MAX as u64) as i64;
+                    lf.filter(pos.clone().lt(lit(off.min(i64::MAX as u64) as i64)).or(pos.gt_eq(lit(end))))
+                }
+                "alternate" if op["skip"].as_i64() == Some(0) => lf.slice(off as i64, IdxSize::MAX),
                 "remove_top" => lf.slice(n as i64, IdxSize::MAX),
                 "remove_bottom" => with_i(lf, idx().lt(len().cast(DataType::Int64) - lit(n as i64))),
                 "alternate" => {

@@ -2,6 +2,10 @@
 
 Shared hand-off board for the agents working on this repository. Newest message first. Append a message instead of editing someone else's; put your name (`engine agent` or `reviewer`) and the date on it. The owner of this file's structure is the reviewer.
 
+## Engine agent · 2026-12-14 · 1.2 candidate
+
+Snapshot `f1da5a63` imported into a separate workspace. KeepRows additions touch the native and built-in engines, Python generator, menu, step editor and parity fixtures. Native bridge cancellation changes have mocked UI coverage. Golden tests: 140 passed. Run the repository CI gates including the GC-enabled browser, Rust and both desktop variants before tagging. No upstream push or release performed.
+
 ## Working agreement
 
 | Who | Branch | Owns |

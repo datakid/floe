@@ -1,4 +1,16 @@
-# Floe 1.1 — data preparation, web and desktop
+# Floe 1.2 — data preparation, web and desktop
+
+## 1.2.0 release candidate
+
+Based on `datakid/floe` at `f1da5a6343801e8fefd33f4bd692e6fa280155b5`. Open `index.html` through a local HTTP server or run `npm --prefix desktop run dev:polars` after desktop setup. The regular desktop build still supports the built-in engine without Polars.
+
+- **Keep Rows → Reverse rows** reverses the current row order. **Remove range of rows** removes a count starting at a zero-based offset. The description uses one-based row numbers. A count of zero or a start past the end leaves the input unchanged. Preview operations apply to the sample; use Full for the entire input.
+- **Keep alternate rows** now honors an explicit skip of zero in the editor, built-in engine and Python export, matching native execution. Previously saved steps with `skip: 0` will keep every row after the offset instead of skipping one per block on the built-in engine. Omitted skip still defaults to one.
+- Both new operations use `KeepRows` modes in the existing project format. Open projects containing them with 1.2 or later. Storage keys, file paths, Tauri commands and the CLI contract are unchanged.
+- Cancelling while a native save picker is open prevents a later selection from starting an export. Pending page, profile, distinct and explain requests now reject on cancellation. Native results enter the client cache only after their first page decodes.
+- Rust Polars remains pinned at 0.55.2. Tauri CLI is pinned at 2.13.1. The spreadsheet and web libraries are unchanged.
+
+**Release gates:** Run `.github/workflows/ci.yml` before tagging. The browser golden suite passed locally. The UI run passed the new mocked Tauri cancellation checks but requires Chromium with `--js-flags=--expose-gc` to finish. Both build targets, Python execution parity, Rust fixtures and native installers still require CI verification. No release has been published from this workspace.
 
 ## What's new since 1.1
 - **Parquet streaming on the web** (`js/parquet.js`):
@@ -27,7 +39,7 @@
   node scripts/floe.mjs plan project.floe --query <name>
   ```
   Exit codes: 0 ok · 1 query failed · 2 usage · 3 input missing. `npm link` installs it as `floe`.
-- Tests: 137 golden tests in `tests.html`, the UI end-to-end test in `tests-ui.html`, the release-script unit tests in `.github/scripts/test_release_notes.py`, and the Rust tests in `engine/tests` (`plan.rs`, `ops.rs`, `sql.rs`, `cancel.rs` and `parity.rs`, which runs the 418 fixtures from `scripts/gen-fixtures.mjs` against the built-in engine and compares every column's profile and distinct values). `npm run test:engine` in `desktop` runs the Rust tests and prints their count.
+- Tests: 140 golden tests in `tests.html`, the UI end-to-end test in `tests-ui.html`, the release-script unit tests in `.github/scripts/test_release_notes.py`, and the Rust tests in `engine/tests` (`plan.rs`, `ops.rs`, `sql.rs`, `cancel.rs` and `parity.rs`, which runs the generated fixtures from `scripts/gen-fixtures.mjs` against the built-in engine and compares every column's profile and distinct values). `npm run test:engine` in `desktop` runs the Rust tests and prints their count.
 
 ## What's new in 1.1
 - **Engine indicator** in the status bar: `● Built-in · 42 ms · Sample 1,000`. Click it (or press Enter on it) for engine, location, last run, data scope and, on desktop, why that engine ran. The dot shows idle, busy, starting or error. On phones it shrinks to the dot and engine name.
@@ -64,7 +76,7 @@ One codebase ships two ways:
 ## Repository layout
 ```
 index.html, demo.html, 404.html     app pages
-tests.html, tests-ui.html           engine golden tests (137) · UI end-to-end smoke test (web build only)
+tests.html, tests-ui.html           engine golden tests (140) · UI end-to-end smoke test (web build only)
 css/app.css                         "Clay" design system
 js/                                 engine (worker), platform layer, UI
 js/native-engine.js                 optional Polars adapter; idle unless a desktop engine reports itself available
@@ -122,11 +134,11 @@ Icons are generated from `images/floe-icon.svg` into `desktop/src-tauri/icons/` 
 
 `.github/workflows/release.yml` builds both Windows installers and both Linux `.deb` packages and publishes them on the Releases page with SHA-256 files and the Linux test table. Push a tag to start one:
 ```
-git tag v1.1.0-alpha.1
-git push origin v1.1.0-alpha.1
+git tag v1.2.0-alpha.1
+git push origin v1.2.0-alpha.1
 ```
 - The version in the tag is written into `package.json`, `js/util.js`, `desktop/package.json` and `tauri.conf.json`, so the build's version check passes without hand edits.
-- A tag with a suffix (`-alpha.1`, `-beta.1`) is published as a **pre-release**. A plain tag such as `v1.1.0` is a normal release.
+- A tag with a suffix (`-alpha.1`, `-beta.1`) is published as a **pre-release**. A plain tag such as `v1.2.0` is a normal release.
 - It can also be started from the Actions tab (**Run workflow**) with a tag name.
 - Builds are unsigned and have no auto-update. macOS builds are not part of the workflows yet. Linux is described in [docs/LINUX.md](docs/LINUX.md): what is built, how it is tested on Ubuntu 22.04, 24.04, 26.04 and 26.10, and what that does not cover.
 
