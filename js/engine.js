@@ -270,9 +270,15 @@
       case 'top': return t.slice(0, n);
       case 'bottom': return t.slice(Math.max(0, t.n - n), t.n);
       case 'range': return t.slice(off, off + n);
+      case 'reverse': {
+        const ix = new Uint32Array(t.n);
+        for (let r = 0; r < t.n; r++) ix[r] = t.n - 1 - r;
+        return t.take(ix);
+      }
+      case 'remove_range': return !n || off >= t.n ? t : filterRows(t, (r) => r < off || r >= off + n);
       case 'remove_top': return t.slice(n, t.n);
       case 'remove_bottom': return t.slice(0, Math.max(0, t.n - n));
-      case 'alternate': { const keep = Math.max(1, +s.keep || 1), skip = Math.max(0, +s.skip || 1); return filterRows(t, (r) => r >= off && (r - off) % (keep + skip) < keep); }
+      case 'alternate': { const keep = Math.max(1, +s.keep || 1), skip = Math.max(0, s.skip === undefined ? 1 : +s.skip || 0); if (!skip) return t.slice(Math.min(off, t.n), t.n); return filterRows(t, (r) => r >= off && (r - off) % (keep + skip) < keep); }
       case 'remove_blank': return filterRows(t, (r) => t.data.some((c) => !PQ.isEmpty(c[r])));
     }
     throw new StepError('Unknown keep-rows mode ' + s.mode);

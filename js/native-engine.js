@@ -84,13 +84,15 @@
     return rows;
   }
 
-  function page(resultId, offset, count) {
-    return inv('engine_page', { resultId, offset, count }).then((buf) => decodePage(buf, schemas.get(resultId) || []));
+  function page(gen, resultId, offset, count, schema = schemas.get(resultId)) {
+    if (!schema) throw new Error('Polars result expired. Run the query again.');
+    return invoke(gen, 'engine_page', { resultId, offset, count }).then((buf) => decodePage(guard(gen, buf), schema));
   }
 
   const waiters = new Set();
   const cancelledError = () => { const e = new Error('Cancelled by user'); e.cancelled = true; return e; };
   function invoke(gen, cmd, args) {
+    if (gen !== N.gen) return Promise.reject(cancelledError());
     return new Promise((resolve, reject) => {
       const stop = () => reject(cancelledError());
       waiters.add(stop);
@@ -109,6 +111,7 @@
       const plan = pending.get(msg); pending.delete(msg);
       const project = UI.Engine.lastProject;
       const r = await invoke(gen, 'engine_call', { op: 'evaluate', args: { plan, mode: msg.mode || 'preview', previewRows: project.settings.previewRows } });
+      const firstPage = guard(gen, await page(gen, r.resultId, 0, 200, r.schema));
       N.results.add(r.resultId);
       schemas.set(r.resultId, r.schema);
       while (N.results.size > 12) { const old = N.results.values().next().value; N.results.delete(old); schemas.delete(old); }
@@ -116,7 +119,7 @@
       const upto = msg.upto === undefined || msg.upto === null ? q.steps.length - 1 : msg.upto;
       const states = q.steps.slice(0, upto + 1).map((s, i) => (i === upto ? { ok: true, rows: r.n, cols: r.schema.length, schema: r.schema, ms: r.ms, cached: false, truncated: r.truncated } : { ok: true, rows: 0, cols: 0, ms: 0, cached: false, native: true }));
       const out = { resultId: r.resultId, n: r.n, schema: r.schema, quality: r.quality, states, ms: r.ms, truncated: r.truncated, failedAt: -1, fp: null, engine: 'polars', note: 'Polars runs the whole query at once, so row counts are shown for the selected step only.' };
-      out.firstPage = guard(gen, await page(r.resultId, 0, 200));
+      out.firstPage = firstPage;
       let derived = null;
       out.suggestions = [];
       out.fp = null;
@@ -127,15 +130,15 @@
       const plan = pending.get(msg); pending.delete(msg);
       const q = UI.Engine.lastProject.queries.find((x) => x.id === msg.qid);
       const ext = msg.format === 'arrow' ? 'arrow' : msg.format;
-      const path = await inv('pick_save', { defaultName: PQ.snake(q.name) + '.' + ext });
+      const path = await invoke(gen, 'pick_save', { defaultName: PQ.snake(q.name) + '.' + ext });
       if (!path) { const e = new Error('Cancelled'); e.cancelled = true; throw e; }
       const r = await invoke(gen, 'engine_call', { op: 'export', args: { plan, format: msg.format, path, sheet: q.name } });
       return { rows: r.rows, path, written: true };
     }
-    if (op === 'page') return { rows: await page(msg.resultId, msg.offset, msg.count) };
-    if (op === 'profile') return inv('engine_call', { op: 'profile', args: { resultId: msg.resultId, col: msg.col } });
+    if (op === 'page') return { rows: await page(gen, msg.resultId, msg.offset, msg.count) };
+    if (op === 'profile') return invoke(gen, 'engine_call', { op: 'profile', args: { resultId: msg.resultId, col: msg.col } });
     if (op === 'distinct') {
-      return inv('engine_call', { op: 'distinct', args: { resultId: msg.resultId, col: msg.col } }).then((r) => {
+      return invoke(gen, 'engine_call', { op: 'distinct', args: { resultId: msg.resultId, col: msg.col } }).then((r) => {
         const col = (schemas.get(msg.resultId) || []).find((c) => c.name === msg.col);
         const label = (PQ.TYPES[col && col.type] || PQ.TYPES.any).label;
         r.values.forEach((x) => { if (x.value && x.value.__err === true) x.value = { __err: 'Cannot convert to ' + label }; });
@@ -146,9 +149,10 @@
   };
 
   N.explain = async function (qid, upto) {
+    const gen = N.gen;
     const r = lower(UI.Engine.lastProject, qid, upto);
     if (!r.ok) return { reason: r.reason };
-    return inv('engine_call', { op: 'explain', args: { plan: r.plan } });
+    return invoke(gen, 'engine_call', { op: 'explain', args: { plan: r.plan } });
   };
 
   N.cancel = function () { N.gen++; waiters.forEach((stop) => stop()); waiters.clear(); if (N.ready) inv('engine_cancel').catch(() => {}); };

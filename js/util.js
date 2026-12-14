@@ -1,7 +1,7 @@
 (function () {
   const PQ = (self.PQ = self.PQ || {});
   PQ.BRAND = { name: 'Floe', tagline: 'Data preparation', full: 'Floe — data preparation', ext: 'floe', cli: 'floe', id: 'dev.floe.desktop' };
-  PQ.VERSION = '1.1.0';
+  PQ.VERSION = '1.2.0';
 
   class CellError {
     constructor(msg, orig) { this.msg = msg; this.orig = orig; }

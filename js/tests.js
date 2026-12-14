@@ -261,6 +261,26 @@
   test('Filter: rows kept', () => assertEq(col(E.X.Filter(tbl(), { mode: 'advanced', formula: '[sales] >= 1200' }, ctx), 'id'), [2, 4, 5]));
   test('Sort: stable, nulls last, multi-key', () => assertEq(col(E.X.Sort(tbl(), { by: [{ col: 'sales', desc: true }, { col: 'id', desc: true }] }), 'id'), [5, 2, 4, 1, 3]));
   test('Distinct subset keeps first', () => assertEq(col(E.X.Distinct(tbl(), { subset: ['region'] }), 'id'), [1, 2, 4]));
+  test('KeepRows reverse preserves the source and is reversible', () => {
+    const t = tbl(), rev = (x) => E.X.KeepRows(x, { mode: 'reverse' });
+    assertEq(col(rev(t), 'id'), [5, 4, 3, 2, 1]);
+    assertEq(col(t, 'id'), [1, 2, 3, 4, 5]);
+    assertEq(rev(rev(t)).data, t.data);
+    assertEq(rev(t.slice(0, 0)).n, 0);
+  });
+  test('KeepRows remove range clips at the end', () => {
+    const drop = (offset, n) => col(E.X.KeepRows(tbl(), { mode: 'remove_range', offset, n }), 'id');
+    assertEq(drop(1, 2), [1, 4, 5]);
+    assertEq(drop(3, 10), [1, 2, 3]);
+    assertEq(drop(0, 5), []);
+    assertEq(drop(1, 0), drop(6, 3));
+    assertEq(drop(6, 3), [1, 2, 3, 4, 5]);
+  });
+  test('KeepRows alternate distinguishes zero from omitted skip', () => {
+    const k = { mode: 'alternate', offset: 1, keep: 1 };
+    assertEq(col(E.X.KeepRows(tbl(), k), 'id'), [2, 4]);
+    assertEq(col(E.X.KeepRows(tbl(), { ...k, skip: 0 }), 'id'), [2, 3, 4, 5]);
+  });
   test('KeepRows alternate', () => assertEq(col(E.X.KeepRows(tbl(), { mode: 'alternate', keep: 1, skip: 1, offset: 0 }), 'id'), [1, 3, 5]));
   test('PromoteHeaders from row 2 with duplicates', () => { const t = T.fromRows(['Column1', 'Column2'], [['title', null], ['a', 'a'], [1, 2]]); const r = E.X.PromoteHeaders(t, { row: 1 }); assertEq(r.names, ['a', 'a_1']); assertEq(r.n, 1); });
   test('FillDown', () => { const t = T.fromRows(['g', 'v'], [['A', 1], [null, 2], ['B', 3], [null, 4]]); assertEq(col(E.X.FillDown(t, { cols: ['g'] }), 'g'), ['A', 'A', 'B', 'B']); });
@@ -439,6 +459,9 @@
     assert(script({ type: 'SplitColumn', col: 'x', mode: 'positions', positions: '5, x, -2, 0', count: 2, trim: false }).includes('.pipe(floe_split_columns, "x", "positions", ",", 2, False, [5, -2, 0])'), 'positions keep the numbers the app keeps');
     assert(script({ type: 'SplitColumn', col: 'x', mode: 'last', delimiter: '::' }).includes('.pipe(floe_split_columns, "x", "last", "::", 0, True, [])'), 'split at the last delimiter');
     assert(script({ type: 'KeepRows', mode: 'alternate', offset: 1, keep: 2, skip: 1 }).includes('(pl.col("__i") >= 1) & (((pl.col("__i") - 1) % 3) < 2)'), 'alternate rows start at the offset');
+    assert(script({ type: 'KeepRows', mode: 'reverse' }).includes('.reverse()'), 'reverse rows');
+    assert(script({ type: 'KeepRows', mode: 'remove_range', offset: 2, n: 3 }).includes('pl.int_range(0, pl.len()) >= 5'), 'remove range');
+    assert(script({ type: 'KeepRows', mode: 'alternate', offset: 2, skip: 0 }).includes('.slice(2)'), 'zero skip');
     assert(script({ type: 'Window', op: 'pct_of_total', col: 'x', partition: ['y'], name: 'w' }).includes('.with_columns((pl.col("x") / pl.col("x").sum()).over(["y"]).alias("w"))'), 'the alias names the whole window expression');
   });
   test('CSV export formats a datetime column the same way on every row', () => {
@@ -466,7 +489,7 @@
       { type: 'SelectColumns', cols: ['x'] }, { type: 'ReorderColumns', cols: ['x'] }, { type: 'RemoveColumns', cols: ['x'] }, { type: 'Rename', map: [['x', 'y']] },
       { type: 'ChangeType', changes: [{ col: 'x', type: 'number' }, { col: 'd', type: 'date' }, { col: 'b', type: 'bool' }] }, { type: 'Filter', mode: 'advanced', formula: '[x] > 1 and [y] in {"a"}' },
       { type: 'Sort', by: [{ col: 'x', desc: true }] }, { type: 'Distinct', subset: [] }, { type: 'KeepDuplicates', subset: [] },
-      ...['top', 'bottom', 'range', 'remove_top', 'remove_bottom', 'alternate', 'remove_blank'].map((mode) => ({ type: 'KeepRows', mode, n: 2, offset: 1, keep: 1, skip: 1 })),
+      ...['top', 'bottom', 'range', 'remove_top', 'remove_bottom', 'alternate', 'remove_blank', 'reverse', 'remove_range'].map((mode) => ({ type: 'KeepRows', mode, n: 2, offset: 1, keep: 1, skip: 1 })),
       { type: 'PromoteHeaders', row: 1 }, { type: 'DemoteHeaders' }, { type: 'FillDown', cols: ['x'] }, { type: 'FillUp', cols: ['x'] },
       { type: 'ReplaceValues', cols: ['x'], find: 'a', replace: 'b', wholeCell: true }, { type: 'ReplaceValues', cols: ['x'], find: null, replace: '0' }, { type: 'ReplaceErrors', cols: ['x'], value: '0' },
       { type: 'TextTransform', op: 'trim', cols: ['x'] }, { type: 'RoundNumbers', cols: ['x'], digits: 2 },
