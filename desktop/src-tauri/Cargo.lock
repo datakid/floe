@@ -1448,7 +1448,7 @@ dependencies = [
 
 [[package]]
 name = "floe"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "floe-engine",
  "serde",
@@ -1462,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "floe-engine"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "calamine",
  "memchr",

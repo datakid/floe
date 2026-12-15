@@ -109,8 +109,20 @@
     const n = onAny(W.num(k.n === undefined ? 10 : k.n, { min: 0 }), ctx.changed), off = onAny(W.num(k.offset || 0, { min: 0 }), ctx.changed), keep = onAny(W.num(k.keep || 1, { min: 1 }), ctx.changed), skip = onAny(W.num(k.skip === undefined ? 1 : k.skip, { min: 0 }), ctx.changed);
     const fN = W.field('Number of rows', n), fO = W.field('First row (0-based offset)', off), fK = W.field('Keep', keep), fS = W.field('Then skip', skip);
     const sync = () => { const m = mode.value; fN.classList.toggle('hidden', m === 'alternate' || m === 'remove_blank' || m === 'reverse'); fO.classList.toggle('hidden', m !== 'range' && m !== 'remove_range' && m !== 'alternate'); fK.classList.toggle('hidden', m !== 'alternate'); fS.classList.toggle('hidden', m !== 'alternate'); };
-    mode.addEventListener('change', sync); sync();
-    return { el: h('div.col', W.field('Operation', mode), h('div.grid-2', fN, fO, fK, fS)), get: () => ({ type: 'KeepRows', mode: mode.value, n: +n.value, offset: +off.value, keep: +keep.value, skip: +skip.value }) };
+    const note = h('div.help', { 'aria-live': 'polite' });
+    const fields = () => mode.value === 'alternate' ? [off, keep, skip] : ['range','remove_range'].includes(mode.value) ? [off,n] : ['reverse','remove_blank'].includes(mode.value) ? [] : [n];
+    const valid = () => fields().every(x => String(x.value).trim() && Number.isSafeInteger(+x.value) && +x.value >= (x === keep ? 1 : 0) && +x.value <= 4294967295);
+    const update = () => {
+      sync();
+      const m = mode.value, first = +off.value + 1;
+      if (!valid()) note.textContent = 'Use whole numbers from 0 to 4,294,967,295. Keep must be at least 1.';
+      else if (m === 'alternate') note.textContent = `From row ${first}, keep ${keep.value} and skip ${skip.value} per block. Earlier rows are discarded.`;
+      else if (['range','remove_range'].includes(m)) note.textContent = +n.value ? `${m === 'range' ? 'Keep' : 'Remove'} rows ${first}–${first + +n.value - 1} (inclusive).` : m === 'range' ? 'The result will contain no rows.' : 'No rows will be removed.';
+      else note.textContent = '';
+    };
+    for (const field of [mode,n,off,keep,skip]) for (const event of ['input','change']) field.addEventListener(event, update);
+    update();
+    return { el: h('div.col', W.field('Operation', mode), h('div.grid-2', fN, fO, fK, fS), note), valid, get: () => ({ type: 'KeepRows', mode: mode.value, n: +n.value, offset: +off.value, keep: +keep.value, skip: +skip.value }) };
   };
   F.PromoteHeaders = (k, ctx) => { const r = onAny(W.num((k.row || 0) + 1, { min: 1 }), ctx.changed); return { el: W.field('Header row (1-based)', r, 'Rows above the header row are dropped — useful for report-style sheets with titles on top.'), get: () => ({ type: 'PromoteHeaders', row: Math.max(0, (+r.value || 1) - 1) }) }; };
   F.DemoteHeaders = () => ({ el: h('p.muted', 'Moves the column names into the first row and names columns Column1, Column2, …'), get: () => ({ type: 'DemoteHeaders' }) });

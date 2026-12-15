@@ -41,7 +41,7 @@ const REQUIRED = [
   'vendor/hyparquet.min.js', 'vendor/hyparquet-compressors.min.js', 'vendor/hyparquet-writer.min.js',
   'vendor/fontawesome/css/all.min.css', 'vendor/fontawesome/webfonts/fa-solid-900.woff2',
   'fonts/instrument-sans.woff2', 'fonts/source-serif-4.woff2', 'fonts/jetbrains-mono.woff2',
-  'images/floe-icon.svg',
+  'images/floe-icon.svg', 'images/folio.svg', 'css/refine.css',
 ];
 const missing = REQUIRED.filter((p) => !existsSync(join(root, p)));
 if (missing.length) fail('Missing required files:\n  ' + missing.join('\n  '));

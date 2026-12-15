@@ -19,10 +19,22 @@
   E.compareValues = compareValues;
 
   function filterRows(t, pred) {
-    const ix = new Int32Array(t.n);
-    let k = 0;
-    for (let r = 0; r < t.n; r++) if (pred(r)) ix[k++] = r;
-    return k === t.n ? t : t.take(ix.subarray(0, k));
+    let r = 0;
+    while (r < t.n && !pred(r)) r++;
+    if (r === t.n) return t.n ? t.slice(0, 0) : t;
+    const start = r++;
+    while (r < t.n && pred(r)) r++;
+    const end = r;
+    if (start === 0 && end === t.n) return t;
+    r++;
+    while (r < t.n && !pred(r)) r++;
+    if (r >= t.n) return t.slice(start, end);
+    let k = end - start;
+    const ix = new Uint32Array(k + t.n - r);
+    for (let i = 0; i < k; i++) ix[i] = start + i;
+    ix[k++] = r++;
+    for (; r < t.n; r++) if (pred(r)) ix[k++] = r;
+    return t.take(ix.subarray(0, k));
   }
 
   class KeyDict {
@@ -223,10 +235,7 @@
     const f = E.filterFormula(s);
     if (f.trim() === 'true') return t;
     const { values } = Formula.evaluate(f, t, ctx.params);
-    const ix = new Int32Array(t.n);
-    let k = 0;
-    for (let r = 0; r < t.n; r++) if (values[r] === true) ix[k++] = r;
-    return k === t.n ? t : t.take(ix.subarray(0, k));
+    return filterRows(t, r => values[r] === true);
   };
 
   X.Sort = (t, s) => {
@@ -265,20 +274,46 @@
   };
 
   X.KeepRows = (t, s) => {
-    const n = Math.max(0, +s.n || 0), off = Math.max(0, +s.offset || 0);
+    const n = Math.min(t.n, Math.max(0, Math.trunc(+s.n || 0))), off = Math.min(t.n, Math.max(0, Math.trunc(+s.offset || 0)));
+    const span = (a, b) => a === 0 && b >= t.n ? t : t.slice(a, b);
+    const copy = (size, fill) => new Table(t.cols.map(c => ({ ...c })), t.data.map(col => {
+      const out = new Array(size);
+      fill(col, out);
+      return out;
+    }), size);
     switch (s.mode) {
-      case 'top': return t.slice(0, n);
-      case 'bottom': return t.slice(Math.max(0, t.n - n), t.n);
-      case 'range': return t.slice(off, off + n);
-      case 'reverse': {
-        const ix = new Uint32Array(t.n);
-        for (let r = 0; r < t.n; r++) ix[r] = t.n - 1 - r;
-        return t.take(ix);
+      case 'top': return span(0, n);
+      case 'bottom': return span(t.n - n, t.n);
+      case 'range': return span(off, off + n);
+      case 'reverse': return t.n < 2 ? t : copy(t.n, (col, out) => {
+        for (let i = 0; i < t.n; i++) out[i] = col[t.n - 1 - i];
+      });
+      case 'remove_range': {
+        if (!n || off === t.n) return t;
+        if (!off) return span(n, t.n);
+        if (off + n >= t.n) return span(0, off);
+        return copy(t.n - n, (col, out) => {
+          for (let i = 0; i < off; i++) out[i] = col[i];
+          for (let i = off; i < out.length; i++) out[i] = col[i + n];
+        });
       }
-      case 'remove_range': return !n || off >= t.n ? t : filterRows(t, (r) => r < off || r >= off + n);
-      case 'remove_top': return t.slice(n, t.n);
-      case 'remove_bottom': return t.slice(0, Math.max(0, t.n - n));
-      case 'alternate': { const keep = Math.max(1, +s.keep || 1), skip = Math.max(0, s.skip === undefined ? 1 : +s.skip || 0); if (!skip) return t.slice(Math.min(off, t.n), t.n); return filterRows(t, (r) => r >= off && (r - off) % (keep + skip) < keep); }
+      case 'remove_top': return span(n, t.n);
+      case 'remove_bottom': return span(0, t.n - n);
+      case 'alternate': {
+        const keep = Math.max(1, Math.trunc(+s.keep || 1));
+        const skip = Math.max(0, Math.trunc(s.skip === undefined ? 1 : +s.skip || 0));
+        const rows = t.n - off, stride = keep + skip;
+        if (!skip || keep >= rows) return span(off, t.n);
+        if (stride >= rows) return span(off, off + keep);
+        const size = Math.floor(rows / stride) * keep + Math.min(rows % stride, keep);
+        return copy(size, (col, out) => {
+          let i = 0;
+          for (let a = off; a < t.n; a += stride) {
+            const end = Math.min(a + keep, t.n);
+            for (let j = a; j < end; j++) out[i++] = col[j];
+          }
+        });
+      }
       case 'remove_blank': return filterRows(t, (r) => t.data.some((c) => !PQ.isEmpty(c[r])));
     }
     throw new StepError('Unknown keep-rows mode ' + s.mode);

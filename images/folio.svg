@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 158">
+<defs>
+<linearGradient id="paper" x2=".24" y2="1"><stop stop-color="#fffefa"/><stop offset="1" stop-color="#f6ebdc"/></linearGradient>
+<linearGradient id="front" x2=".24" y2="1"><stop stop-color="#f9bd91"/><stop offset="1" stop-color="#e48e65"/></linearGradient>
+<filter id="s" x="-40%" y="-40%" width="180%" height="190%"><feDropShadow dy="4" dx="0" stdDeviation="4" flood-color="#794325" flood-opacity=".16"/></filter>
+</defs>
+<ellipse cx="113" cy="140" rx="76" ry="5" fill="#9e6341" opacity=".09"/>
+<g stroke-linejoin="round" filter="url(#s)">
+<path d="M39 61Q38 51 48 51H81Q86 51 91 57L96 62H171Q180 62 180 72L177 130Q177 139 166 139H58Q49 139 48 129Z" fill="#cb7854" stroke="#b86642"/>
+<g transform="rotate(-14 100 72)"><rect x="62" y="22" width="83" height="94" rx="8" fill="#b9d5c7" stroke="#7aab98"/><rect x="72" y="33" width="62" height="11" rx="3" fill="#769f8d"/><path d="M72 52h62M72 63h62M72 74h62M88 45v40M113 45v40" fill="none" stroke="#f9fff8" stroke-width="2"/></g>
+<g transform="rotate(10 130 65)"><rect x="91" y="16" width="74" height="100" rx="8" fill="url(#paper)" stroke="#d6c7b5"/><g fill="#e79a75"><rect x="102" y="28" width="7" height="7" rx="2"/><rect x="102" y="37" width="7" height="7" rx="2"/><rect x="111" y="37" width="7" height="7" rx="2"/><rect x="112" y="27" width="7" height="7" rx="2" transform="rotate(12 115 30)"/></g><path d="M126 33h27M126 41h17M103 54h49M103 63h49M103 72h49" stroke="#d9cdbb" stroke-width="3.5" stroke-linecap="round"/></g>
+<path d="M46 86Q44 77 54 77H101Q107 77 112 72L117 68Q121 65 128 65H183Q193 65 191 76L181 129Q179 139 169 139H62Q52 139 51 129Z" fill="url(#front)" stroke="#ce7952" stroke-width="1.3"/>
+<path d="M48 86Q47 79 55 79H101Q107 79 113 74L118 70Q122 67 129 67H183Q190 67 189 74" stroke="#ffe2bc" stroke-width="2" fill="none"/>
+<g fill="#fff4db" transform="translate(103 93) skewX(-5)"><rect width="12" height="12" rx="3.5"/><rect y="15" width="12" height="12" rx="3.5"/><rect x="15" y="15" width="12" height="12" rx="3.5"/><rect x="16" y="-1" width="12" height="12" rx="3.5" transform="rotate(13 22 5)" fill="#ac593d"/></g></g>
+<path fill="#d68356" d="M32 17Q33 28 43 29Q33 30 32 41Q31 30 21 29Q31 28 32 17M201 98Q202 105 209 106Q202 107 201 114Q200 107 193 106Q200 105 201 98"/><path d="M182 40l6-9m1 17 12-4M30 93l-9-4m10 12-6 2" fill="none" stroke="#8eab9a" stroke-width="3" stroke-linecap="round"/></svg>
