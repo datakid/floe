@@ -16,7 +16,7 @@
     Sort: { label: 'Sorted Rows', icon: 'fa-arrow-down-wide-short', lazy: false, describe: (k) => (k.by || []).map((b) => '`' + b.col + '` ' + (b.desc ? '↓' : '↑')).join(', ') },
     Distinct: { label: 'Removed Duplicates', icon: 'fa-clone', lazy: false, describe: (k) => (k.subset && k.subset.length ? 'by ' + short(k.subset) : 'all columns') },
     KeepDuplicates: { label: 'Kept Duplicates', icon: 'fa-copy', describe: (k) => (k.subset && k.subset.length ? 'by ' + short(k.subset) : 'all columns') },
-    KeepRows: { label: 'Kept Rows', icon: 'fa-list-ol', describe: (k) => ({ top: 'Top ' + k.n, bottom: 'Bottom ' + k.n, range: 'Rows ' + ((+k.offset || 0) + 1) + '–' + ((+k.offset || 0) + (+k.n || 0)), remove_top: 'Remove top ' + k.n, remove_bottom: 'Remove bottom ' + k.n, alternate: 'Alternate: keep ' + k.keep + ', skip ' + k.skip, remove_blank: 'Remove blank rows' }[k.mode] || k.mode) },
+    KeepRows: { label: 'Kept Rows', icon: 'fa-list-ol', describe: (k) => ({ top: 'Top ' + k.n, bottom: 'Bottom ' + k.n, range: 'Rows ' + ((+k.offset || 0) + 1) + '–' + ((+k.offset || 0) + (+k.n || 0)), reverse: 'Reverse rows', remove_range: 'Remove ' + k.n + ' rows starting at row ' + ((+k.offset || 0) + 1), remove_top: 'Remove top ' + k.n, remove_bottom: 'Remove bottom ' + k.n, alternate: 'Alternate: keep ' + k.keep + ', skip ' + k.skip, remove_blank: 'Remove blank rows' }[k.mode] || k.mode) },
     PromoteHeaders: { label: 'Promoted Headers', icon: 'fa-heading', describe: (k) => 'Headers from row ' + ((+k.row || 0) + 1) + (k.row ? ' (skip ' + k.row + ' row' + (k.row > 1 ? 's' : '') + ' above)' : '') },
     DemoteHeaders: { label: 'Demoted Headers', icon: 'fa-arrow-down-short-wide', describe: () => 'Use headers as first row' },
     FillDown: { label: 'Filled Down', icon: 'fa-angles-down', describe: (k) => short(k.cols) },
@@ -158,9 +158,14 @@
         case 'top': return `.head(${k.n})`;
         case 'bottom': return `.tail(${k.n})`;
         case 'range': return `.slice(${k.offset || 0}, ${k.n})`;
+        case 'reverse': return '.reverse()';
+        case 'remove_range': {
+          const off = Math.max(0, +k.offset || 0), n = Math.max(0, +k.n || 0);
+          return `.filter((pl.int_range(0, pl.len()) < ${off}) | (pl.int_range(0, pl.len()) >= ${off + n}))`;
+        }
         case 'remove_top': return `.slice(${k.n})`;
         case 'remove_bottom': return `.with_row_index("__i").filter(pl.col("__i") < pl.len() - ${k.n}).drop("__i")`;
-        case 'alternate': { const off = Math.max(0, +k.offset || 0), keep = Math.max(1, +k.keep || 1), skip = Math.max(0, +k.skip || 1); return `.with_row_index("__i").filter((pl.col("__i") >= ${off}) & (((pl.col("__i") - ${off}) % ${keep + skip}) < ${keep})).drop("__i")`; }
+        case 'alternate': { const off = Math.max(0, +k.offset || 0), keep = Math.max(1, +k.keep || 1), skip = Math.max(0, k.skip === undefined ? 1 : +k.skip || 0); if (!skip) return `.slice(${off})`; return `.with_row_index("__i").filter((pl.col("__i") >= ${off}) & (((pl.col("__i") - ${off}) % ${keep + skip}) < ${keep})).drop("__i")`; }
         case 'remove_blank': return `.filter(~pl.all_horizontal(pl.all().is_null()))`;
       } return '';
       case 'PromoteHeaders': helpers.add('def promote_headers'); return `.pipe(promote_headers, row=${k.row || 0})`;

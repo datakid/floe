@@ -1,7 +1,7 @@
 {
   "name": "floe-desktop",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Floe desktop (Tauri 2 shell around the Floe web app)",
   "type": "module",
   "scripts": {
@@ -20,7 +20,7 @@
     "tauri": "tauri"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.1.0"
+    "@tauri-apps/cli": "2.13.1"
   },
   "engines": { "node": ">=18" }
 }
