@@ -20,6 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="vendor/fontawesome/css/all.min.css">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/refine.css">
 </head>
 <body>
   <div id="app">
@@ -42,7 +43,7 @@
       </div>
     </header>
 
-    <nav id="ribbon" aria-label="Transformations"></nav>
+    <div class="tool-strip"><button class="scroll-tools prev" aria-label="Previous tools"><i class="fa-solid fa-chevron-left"></i></button><nav id="ribbon" aria-label="Transformations"></nav><button class="scroll-tools next" aria-label="More tools"><i class="fa-solid fa-chevron-right"></i></button></div>
 
     <nav id="pane-tabs" role="tablist" aria-label="Views">
       <button type="button" role="tab" data-pane="queries"><i class="fa-solid fa-layer-group" aria-hidden="true"></i><span>Queries</span><span class="count"></span></button>
@@ -52,15 +53,15 @@
 
     <main id="workspace">
       <aside id="left-panel" class="panel" aria-label="Queries and files">
-        <div class="panel-h">Queries
+        <div class="panel-h"><i class="fa-solid fa-layer-group"></i>Queries
           <span class="actions"><button class="icon-btn" id="btn-new-query" data-tip="New query" aria-label="New query"><i class="fa-solid fa-plus"></i></button></span>
         </div>
         <ul id="query-list" class="scroll" role="listbox" aria-label="Queries" style="max-height:46%"></ul>
-        <div class="panel-h">Files
+        <div class="panel-h"><i class="fa-regular fa-folder"></i>Files
           <span class="actions"><button class="icon-btn" id="btn-add-file" data-tip="Add files" aria-label="Add files"><i class="fa-solid fa-plus"></i></button></span>
         </div>
         <ul id="file-list" class="scroll grow"></ul>
-        <div class="drop-hint" id="drop-hint">Drop files here</div>
+        <button class="drop-hint" id="drop-hint" data-action="getData"><i class="fa-solid fa-arrow-up-from-bracket"></i>Drop files here</button>
       </aside>
       <div class="splitter" data-side="left" role="separator" aria-orientation="vertical"></div>
 
@@ -73,15 +74,17 @@
           <div id="grid-msg" class="grid-empty hidden"></div>
           <div id="empty-state" class="grid-empty">
             <div class="welcome">
-              <svg class="hero" viewBox="0 0 32 32" aria-hidden="true"><g fill="currentColor"><rect x="3" y="17" width="12" height="12" rx="3.2"/><rect x="17" y="17" width="12" height="12" rx="3.2"/><rect x="3" y="3" width="12" height="12" rx="3.2"/></g><rect x="18" y="2" width="12" height="12" rx="3.2" fill="var(--accent)" transform="rotate(12 24 8)"/></svg>
+              <img class="folio" src="images/folio.svg" alt="" width="224" height="158">
               <h1>Open data to begin</h1>
-              <p class="lead">Excel, CSV, JSON, Parquet or Arrow. Drop files anywhere, or paste cells from a spreadsheet.</p>
+              <p class="lead">Drop files anywhere or paste cells from a spreadsheet.<br>Excel, CSV, JSON, Parquet and Arrow.</p>
               <div class="actions">
-                <button class="btn primary" data-action="getData">Open file</button>
-                <button class="btn" data-action="folder">Folder</button>
-                <button class="btn" data-action="paste">Paste data</button>
-                <button class="btn" data-action="open">Open project</button>
-                <button class="btn ghost" data-action="samples">Try the sample project</button>
+                <button class="btn primary" data-action="getData"><i class="fa-solid fa-plus"></i>Open file</button>
+                <button class="btn" data-action="folder"><i class="fa-regular fa-folder-open"></i>Folder</button>
+                <button class="btn" data-action="paste"><i class="fa-regular fa-clipboard"></i>Paste data</button>
+                <button class="btn" data-action="open"><i class="fa-solid fa-box-archive"></i>Open project</button>
+              </div>
+              <div class="sample-row">
+                <button data-action="samples"><i class="fa-solid fa-flask"></i>Try the sample project<i class="fa-solid fa-arrow-right"></i></button>
               </div>
               <div id="welcome-recent" class="welcome-recent"></div>
               <p class="privacy"><i class="fa-solid fa-lock" aria-hidden="true"></i> <span id="privacy-text">Everything runs in your browser. Files are never uploaded.</span></p>
@@ -101,6 +104,7 @@
         </div>
         <div id="tab-steps" class="grow" style="display:flex;flex-direction:column;min-height:0">
           <div id="query-props" class="query-props"></div>
+          <div class="step-placeholder"><svg viewBox="0 0 58 48" width="58" height="48" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 10v28" stroke-dasharray="3 3"/><circle cx="9" cy="9" r="4" fill="var(--accent-2)" stroke="var(--accent)"/><circle cx="9" cy="24" r="4" fill="var(--panel)"/><circle cx="9" cy="39" r="4" fill="var(--panel)"/><path d="M21 9h29M21 24h21M21 39h25" stroke-linecap="round" stroke-width="4"/></svg><strong>No steps yet</strong><span>Your transformations will<br>appear here.</span></div>
           <ol id="step-list" class="scroll grow" aria-label="Applied steps"></ol>
           <div class="step-legend">
             <span><i class="fa-solid fa-database"></i>Cached</span>

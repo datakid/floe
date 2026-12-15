@@ -260,27 +260,29 @@ pub fn apply(mut lf: LazyFrame, op: &Value, locale: &str, cx: &mut Ctx) -> R<Laz
             Ok(lf.filter(if op["op"] == "distinct" { key.is_first_distinct() } else { key.is_duplicated() }))
         }
         "slice" => {
-            let n = op["n"].as_u64().unwrap_or(0);
-            let off = op["offset"].as_u64().unwrap_or(0);
-            let idx = || col("__i").cast(DataType::Int64);
-            let with_i = |lf: LazyFrame, f: Expr| lf.with_row_index("__i", None).filter(f).drop(by_name(["__i"], true, false));
+            let bound = (IdxSize::MAX as u64).min(i64::MAX as u64);
+            let n = op["n"].as_u64().unwrap_or(0).min(bound);
+            let off = op["offset"].as_u64().unwrap_or(0).min(bound);
+            let idx = || int_range(lit(0i64), len().cast(DataType::Int64), 1, DataType::Int64);
             Ok(match op["mode"].as_str().unwrap_or("top") {
                 "top" => lf.limit(n as IdxSize),
                 "bottom" => lf.tail(n as IdxSize),
                 "range" => lf.slice(off as i64, n as IdxSize),
                 "reverse" => lf.reverse(),
                 "remove_range" if n == 0 => lf,
+                "remove_range" if off == 0 => lf.slice(n as i64, IdxSize::MAX),
                 "remove_range" => {
-                    let pos = int_range(lit(0i64), len().cast(DataType::Int64), 1, DataType::Int64);
+                    let pos = idx();
                     let end = off.saturating_add(n).min(i64::MAX as u64) as i64;
                     lf.filter(pos.clone().lt(lit(off.min(i64::MAX as u64) as i64)).or(pos.gt_eq(lit(end))))
                 }
-                "alternate" if op["skip"].as_i64() == Some(0) => lf.slice(off as i64, IdxSize::MAX),
+                "remove_top" | "remove_bottom" if n == 0 => lf,
                 "remove_top" => lf.slice(n as i64, IdxSize::MAX),
-                "remove_bottom" => with_i(lf, idx().lt(len().cast(DataType::Int64) - lit(n as i64))),
+                "remove_bottom" => lf.filter(idx().lt(len().cast(DataType::Int64) - lit(n as i64))),
                 "alternate" => {
                     let (k, sk) = (op["keep"].as_i64().unwrap_or(1).max(1), op["skip"].as_i64().unwrap_or(1).max(0));
-                    with_i(lf, idx().gt_eq(lit(off as i64)).and(((idx() - lit(off as i64)) % lit(k + sk)).lt(lit(k))))
+                    let rows = if off == 0 { lf } else { lf.slice(off as i64, IdxSize::MAX) };
+                    if sk == 0 { rows } else { rows.filter((idx() % lit(k.saturating_add(sk))).lt(lit(k))) }
                 }
                 "remove_blank" => {
                     let blank = names

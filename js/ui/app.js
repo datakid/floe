@@ -400,6 +400,15 @@
   const needQ = 'query', needCols = 'cols';
   function buildRibbon() {
     const r = $('#ribbon');
+    const prev = $('.scroll-tools.prev'), next = $('.scroll-tools.next');
+    const edges = () => {
+      prev.disabled = r.scrollLeft <= 1;
+      next.disabled = r.scrollLeft + r.clientWidth >= r.scrollWidth - 1;
+    };
+    for (const b of [prev, next]) b.onclick = () => r.scrollBy({ left: (b === prev ? -1 : 1) * r.clientWidth * .8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    r.addEventListener('scroll', edges, { passive: true });
+    new ResizeObserver(edges).observe(r);
+    document.fonts.ready.then(edges);
     r.append(
       group('Data', 'iris',
         rb('fa-file-circle-plus', 'Get Data', (e) => UI.menu([
@@ -422,7 +431,7 @@
           { label: 'Keep top rows…', run: () => stepDialog('KeepRows', { mode: 'top', n: 100 }) }, { label: 'Keep bottom rows…', run: () => stepDialog('KeepRows', { mode: 'bottom', n: 100 }) }, { label: 'Keep range of rows…', run: () => stepDialog('KeepRows', { mode: 'range', n: 100, offset: 0 }) }, { label: 'Keep duplicates', run: () => Store.addStep({ type: 'KeepDuplicates', subset: Store.ui.selCols }) }, { label: 'Keep errors', run: () => Store.addStep({ type: 'KeepErrors', cols: Store.ui.selCols }) }, '-',
           { label: 'Reverse rows', run: () => Store.addStep({ type: 'KeepRows', mode: 'reverse' }) },
           { label: 'Remove range of rows…', run: () => stepDialog('KeepRows', { mode: 'remove_range', offset: 0, n: 1 }) },
-          { label: 'Remove top rows…', run: () => stepDialog('KeepRows', { mode: 'remove_top', n: 1 }) }, { label: 'Remove bottom rows…', run: () => stepDialog('KeepRows', { mode: 'remove_bottom', n: 1 }) }, { label: 'Remove alternate rows…', run: () => stepDialog('KeepRows', { mode: 'alternate', keep: 1, skip: 1 }) }, { label: 'Remove blank rows', run: () => Store.addStep({ type: 'KeepRows', mode: 'remove_blank' }) }, { label: 'Random sample…', icon: 'fa-dice', run: () => stepDialog('Sample', { mode: 'n', n: 1000, seed: 42 }) }, { label: 'Remove duplicates', run: () => Store.addStep({ type: 'Distinct', subset: Store.ui.selCols }) }, { label: 'Remove errors', run: () => Store.addStep({ type: 'RemoveErrors', cols: Store.ui.selCols }) },
+          { label: 'Remove top rows…', run: () => stepDialog('KeepRows', { mode: 'remove_top', n: 1 }) }, { label: 'Remove bottom rows…', run: () => stepDialog('KeepRows', { mode: 'remove_bottom', n: 1 }) }, { label: 'Keep alternate rows…', run: () => stepDialog('KeepRows', { mode: 'alternate', keep: 1, skip: 1 }) }, { label: 'Remove blank rows', run: () => Store.addStep({ type: 'KeepRows', mode: 'remove_blank' }) }, { label: 'Random sample…', icon: 'fa-dice', run: () => stepDialog('Sample', { mode: 'n', n: 1000, seed: 42 }) }, { label: 'Remove duplicates', run: () => Store.addStep({ type: 'Distinct', subset: Store.ui.selCols }) }, { label: 'Remove errors', run: () => Store.addStep({ type: 'RemoveErrors', cols: Store.ui.selCols }) },
         ], e.currentTarget.getBoundingClientRect().left, e.currentTarget.getBoundingClientRect().bottom + 2), { need: needQ }),
         rb('fa-filter', 'Filter', () => stepDialog('Filter', { mode: 'builder', builder: { join: 'and', conds: [{ col: Store.ui.selCols[0] || (App.result && App.result.schema[0] || {}).name, op: 'eq', value: '' }] } }), { need: needQ }),
         rb('fa-arrow-down-wide-short', 'Sort', () => stepDialog('Sort', { by: [{ col: Store.ui.selCols[0] || (App.result && App.result.schema[0] || {}).name, desc: false }] }), { need: needQ })),
@@ -754,7 +763,7 @@
   function renderFormulaBar() {
     const q = Store.query();
     const el = $('#step-summary');
-    if (!q) { el.textContent = ''; return; }
+    if (!q) { el.textContent = 'Select a step to see its details'; return; }
     const s = q.steps[Store.activeIndex()];
     UI.clear(el);
     if (s) el.append(h('b', s.name), '  =  ' + PQ.Steps.describe(s.kind));
@@ -1001,7 +1010,7 @@
       if (e.button !== 0) return;
       e.preventDefault(); sp.classList.add('drag'); sp.setPointerCapture(e.pointerId);
       const side = sp.dataset.side, x0 = e.clientX, root = document.documentElement;
-      const w0 = parseInt(getComputedStyle(root).getPropertyValue(side === 'left' ? '--left-w' : '--right-w')) || (side === 'left' ? 236 : 340);
+      const w0 = $('#' + side + '-panel').getBoundingClientRect().width;
       const move = (ev) => { const w = Math.max(170, Math.min(Math.min(560, innerWidth * 0.4), side === 'left' ? w0 + ev.clientX - x0 : w0 - (ev.clientX - x0))); root.style.setProperty(side === 'left' ? '--left-w' : '--right-w', w + 'px'); };
       const up = () => { sp.classList.remove('drag'); sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); sp.removeEventListener('pointercancel', up); App.grid.paint(); try { localStorage.setItem('floe.panes', JSON.stringify({ l: root.style.getPropertyValue('--left-w'), r: root.style.getPropertyValue('--right-w') })); } catch (err) { } };
       sp.addEventListener('pointermove', move); sp.addEventListener('pointerup', up); sp.addEventListener('pointercancel', up);

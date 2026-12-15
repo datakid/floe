@@ -164,8 +164,8 @@
           return `.filter((pl.int_range(0, pl.len()) < ${off}) | (pl.int_range(0, pl.len()) >= ${off + n}))`;
         }
         case 'remove_top': return `.slice(${k.n})`;
-        case 'remove_bottom': return `.with_row_index("__i").filter(pl.col("__i") < pl.len() - ${k.n}).drop("__i")`;
-        case 'alternate': { const off = Math.max(0, +k.offset || 0), keep = Math.max(1, +k.keep || 1), skip = Math.max(0, k.skip === undefined ? 1 : +k.skip || 0); if (!skip) return `.slice(${off})`; return `.with_row_index("__i").filter((pl.col("__i") >= ${off}) & (((pl.col("__i") - ${off}) % ${keep + skip}) < ${keep})).drop("__i")`; }
+        case 'remove_bottom': return `.filter(pl.int_range(0, pl.len()) < pl.len().cast(pl.Int64) - ${k.n})`;
+        case 'alternate': { const off = Math.max(0, +k.offset || 0), keep = Math.max(1, +k.keep || 1), skip = Math.max(0, k.skip === undefined ? 1 : +k.skip || 0); if (!skip) return `.slice(${off})`; return `.slice(${off}).filter((pl.int_range(0, pl.len()) % ${keep + skip}) < ${keep})`; }
         case 'remove_blank': return `.filter(~pl.all_horizontal(pl.all().is_null()))`;
       } return '';
       case 'PromoteHeaders': helpers.add('def promote_headers'); return `.pipe(promote_headers, row=${k.row || 0})`;

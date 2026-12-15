@@ -1,4 +1,4 @@
-const VERSION = 'floe-1.2.0-dev';
+const VERSION = 'floe-1.2.1-rc.1';
 const SHARE_CACHE = 'floe-share';
 const CORE = [
   './',
@@ -6,6 +6,8 @@ const CORE = [
   './demo.html',
   './manifest.webmanifest',
   './css/app.css',
+  './css/refine.css',
+  './images/folio.svg',
   './vendor/fontawesome/css/all.min.css',
   './vendor/xlsx.full.min.js',
   './vendor/alasql.min.js',
@@ -51,11 +53,11 @@ const CORE = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => Promise.all(CORE.map((u) => c.add(new Request(u, { cache: 'reload' })).catch(() => {})))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(CORE.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== SHARE_CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => /^floe-\d/.test(k) && k !== VERSION && k !== SHARE_CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 async function receiveShare(req) {

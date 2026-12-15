@@ -3,7 +3,7 @@ members = [".", "engine"]
 
 [package]
 name = "floe"
-version = "1.2.0"
+version = "1.2.1"
 description = "Floe — data preparation on your desktop"
 authors = ["Floe"]
 license = "MIT"

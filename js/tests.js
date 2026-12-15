@@ -276,6 +276,27 @@
     assertEq(drop(1, 0), drop(6, 3));
     assertEq(drop(6, 3), [1, 2, 3, 4, 5]);
   });
+  test('Row selection preserves all eight-row masks', () => {
+    for (let mask = 0; mask < 256; mask++) {
+      const rows = Array.from({length:8}, (_, i) => [mask & (1 << i) ? i : null]);
+      const t = T.fromRows(['v'], rows);
+      const expected = rows.flat().filter(v => v !== null);
+      assertEq(col(E.X.KeepRows(t, {mode:'remove_blank'}), 'v'), expected);
+      assertEq(col(t, 'v'), rows.flat());
+    }
+  });
+  test('KeepRows block boundaries preserve source and user index', () => {
+    for (let size = 0; size <= 12; size++) {
+      const ids = Array.from({length: size}, (_, i) => i);
+      const t = T.fromRows(['__i'], ids.map(i => [i]));
+      for (const offset of [0, 1, 4, 13]) for (const keep of [1, 2, 5]) for (const skip of [0, 1, 3, 15]) {
+        const out = E.X.KeepRows(t, {mode:'alternate', offset, keep, skip});
+        assertEq(col(out, '__i'), ids.slice(offset).filter(i => (i - offset) % (keep + skip) < keep));
+        assertEq(out.n, out.data[0].length);
+      }
+      assertEq(col(t, '__i'), ids);
+    }
+  });
   test('KeepRows alternate distinguishes zero from omitted skip', () => {
     const k = { mode: 'alternate', offset: 1, keep: 1 };
     assertEq(col(E.X.KeepRows(tbl(), k), 'id'), [2, 4]);
@@ -458,7 +479,7 @@
     assert(script({ type: 'SplitColumn', col: 'x', mode: 'each', delimiter: ' ' }).includes('.pipe(floe_split_columns, "x", "each", " ", 0, True, [])'), 'split into as many columns as needed, trimmed');
     assert(script({ type: 'SplitColumn', col: 'x', mode: 'positions', positions: '5, x, -2, 0', count: 2, trim: false }).includes('.pipe(floe_split_columns, "x", "positions", ",", 2, False, [5, -2, 0])'), 'positions keep the numbers the app keeps');
     assert(script({ type: 'SplitColumn', col: 'x', mode: 'last', delimiter: '::' }).includes('.pipe(floe_split_columns, "x", "last", "::", 0, True, [])'), 'split at the last delimiter');
-    assert(script({ type: 'KeepRows', mode: 'alternate', offset: 1, keep: 2, skip: 1 }).includes('(pl.col("__i") >= 1) & (((pl.col("__i") - 1) % 3) < 2)'), 'alternate rows start at the offset');
+    assert(script({ type: 'KeepRows', mode: 'alternate', offset: 1, keep: 2, skip: 1 }).includes('.slice(1).filter((pl.int_range(0, pl.len()) % 3) < 2)'), 'alternate rows start at the offset');
     assert(script({ type: 'KeepRows', mode: 'reverse' }).includes('.reverse()'), 'reverse rows');
     assert(script({ type: 'KeepRows', mode: 'remove_range', offset: 2, n: 3 }).includes('pl.int_range(0, pl.len()) >= 5'), 'remove range');
     assert(script({ type: 'KeepRows', mode: 'alternate', offset: 2, skip: 0 }).includes('.slice(2)'), 'zero skip');
