@@ -1,6 +1,13 @@
-# Floe 1.2.1
+<p align="center"><img src="images/floe-logo.png" alt="Floe logo" width="96"></p>
+
+<h1 align="center">Floe 1.2.1</h1>
 
 Local data preparation for web and Tauri desktop. Based on [board-alpha12 at b76857e](https://github.com/datakid/floe/tree/b76857ed3acad0e310f552892db2dc11a0613f6f). GitHub's comparison showed three candidate commits and no main-only file diff. This is a source import of the app, engines, dependencies, CLI and test tools, not a mirror of Git history, upstream automation or documentation. See [upstream notes](docs/upstream.md) for prior behavior; their test results are not results for this revision.
+
+<p align="center">
+  <img src="images/screenshots/workspace.png" alt="Floe workspace with the sample project: queries, a data grid and the applied steps" width="49%">
+  <img src="images/screenshots/import.png" alt="Floe import view with Open file, Folder, Paste data and Open project" width="49%">
+</p>
 
 ## Entry points
 
