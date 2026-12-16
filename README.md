@@ -1,4 +1,4 @@
-# Floe 1.2.1 — development candidate
+# Floe 1.2.1
 
 Local data preparation for web and Tauri desktop. Based on [board-alpha12 at b76857e](https://github.com/datakid/floe/tree/b76857ed3acad0e310f552892db2dc11a0613f6f). GitHub's comparison showed three candidate commits and no main-only file diff. This is a source import of the app, engines, dependencies, CLI and test tools, not a mirror of Git history, upstream automation or documentation. See [upstream notes](docs/upstream.md) for prior behavior; their test results are not results for this revision.
 
