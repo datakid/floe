@@ -335,7 +335,7 @@
     order.forEach((id) => { const d = deps(byId.get(id)); level.set(id, d.length ? Math.max(...d.map((x) => level.get(x))) + 1 : 0); });
     const cols = new Map();
     order.forEach((id) => { const l = level.get(id); if (!cols.has(l)) cols.set(l, []); cols.get(l).push(id); });
-    const NW = 190, NH = 58, GX = 90, GY = 26;
+    const NW = 196, NH = 58, GX = 90, GY = 26;
     const pos = new Map();
     cols.forEach((ids, l) => ids.forEach((id, i) => pos.set(id, { x: 30 + l * (NW + GX), y: 30 + i * (NH + GY) })));
     const width = 60 + cols.size * (NW + GX), height = 60 + Math.max(...[...cols.values()].map((c) => c.length)) * (NH + GY);
@@ -344,13 +344,13 @@
     const svg = document.createElementNS(svgNS, 'svg');
     svg.setAttribute('width', width); svg.setAttribute('height', height);
     svg.style.position = 'absolute'; svg.style.left = 0; svg.style.top = 0;
-    svg.innerHTML = '<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8"/></marker></defs>';
+    svg.innerHTML = '<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" style="fill:var(--faint)"/></marker></defs>';
     order.forEach((id) => deps(byId.get(id)).forEach((d) => {
       const a = pos.get(d), b = pos.get(id);
       const p = document.createElementNS(svgNS, 'path');
       const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x - 4, y2 = b.y + NH / 2;
       p.setAttribute('d', `M${x1},${y1} C${x1 + 45},${y1} ${x2 - 45},${y2} ${x2},${y2}`);
-      p.setAttribute('stroke', '#94a3b8'); p.setAttribute('stroke-width', '1.6'); p.setAttribute('fill', 'none'); p.setAttribute('marker-end', 'url(#arr)');
+      p.style.stroke = 'var(--faint)'; p.setAttribute('stroke-width', '1.6'); p.setAttribute('fill', 'none'); p.setAttribute('marker-end', 'url(#arr)');
       svg.appendChild(p);
     }));
     const inner = h('div', { style: { position: 'relative', width: width + 'px', height: height + 'px' } });
@@ -366,7 +366,7 @@
         h('div.d', src ? PQ.Steps.describe(q.steps[0].kind) : 'No source', ' · ', PQ.plural(q.steps.length, 'step'))));
     });
     canvas.appendChild(inner);
-    m = UI.modal({ title: 'Query dependencies', icon: 'fa-diagram-project', size: 'xwide', body: h('div.col', { style: { height: '100%' } }, h('div.row.muted', { style: { fontSize: '12px' } }, h('span', UI.icon('fa-square', 'tag-lazy'), ' source'), h('span', UI.icon('fa-square', '', ''), ' '), h('span', { style: { color: 'var(--ok)' } }, UI.icon('fa-square'), ' has output'), h('span', '· Refresh All runs in this order (left → right), independent branches in parallel.')), canvas) });
+    m = UI.modal({ title: 'Query dependencies', icon: 'fa-diagram-project', size: 'xwide', body: h('div.col', { style: { height: '100%' } }, h('div.row.muted', { style: { fontSize: '12px' } }, h('span', UI.icon('fa-square', 'tag-lazy'), ' source'), h('span', UI.icon('fa-square', '', ''), ' '), h('span', { style: { color: 'var(--ok)' } }, UI.icon('fa-square'), ' has output'), h('span', '· Refresh All runs in this order, left to right.')), canvas) });
   };
 
   UI.paramsDialog = function () {

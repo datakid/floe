@@ -56,16 +56,28 @@
     setTimeout(() => el.remove(), opts.ms || (kind === 'err' ? 9000 : 4000));
   };
 
-  let openMenu = null;
-  UI.closeMenu = () => { if (openMenu) { openMenu.remove(); openMenu = null; } UI.$$('.menu').forEach((m) => m.remove()); };
+let menuTrigger = null, menuSuppressed = null;
+UI.closeMenu = (refocus) => {
+  const t = menuTrigger;
+  menuTrigger = null;
+  UI.$$('.menu').forEach((m) => m.remove());
+  if (!t) return;
+  t.removeAttribute('aria-expanded');
+  if (refocus === true && t.isConnected) t.focus();
+};
   UI.menu = function (items, x, y, opts) {
-    UI.closeMenu();
+const active = document.activeElement;
+UI.closeMenu();
+const trigger = active && active.isConnected && active.matches('button') ? active : null;
+const toggled = trigger && menuSuppressed === trigger;
+menuSuppressed = null;
+if (toggled) return h('div.menu');
     const el = buildMenu(items);
     document.body.appendChild(el);
     el.style.maxHeight = (innerHeight - 12) + 'px';
     el.style.overflowY = 'auto';
     place(el, x, y);
-    openMenu = el;
+    menuTrigger = trigger; if (trigger) trigger.setAttribute('aria-expanded', 'true');
     if (opts && opts.focus !== false) { const first = el.querySelector('.mi:not(:disabled)'); if (first) first.focus(); }
     return el;
   };
@@ -88,6 +100,7 @@
           const r = btn.getBoundingClientRect();
           place(sub, r.right - 2, r.top - 4, r.left);
           sub.dataset.sub = '1';
+          sub._parentItem = btn;
           el._sub && el._sub !== sub && el._sub.remove();
           el._sub = sub;
         };
@@ -108,8 +121,10 @@
     const i = items.indexOf(document.activeElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); (items[i + 1] || items[0]).focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); (items[i - 1] || items[items.length - 1]).focus(); }
-    else if (e.key === 'Escape') { UI.closeMenu(); }
-    else if (e.key === 'ArrowLeft' && e.currentTarget.dataset.sub) { e.currentTarget.remove(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); UI.closeMenu(true); }
+    else if (e.key === 'ArrowLeft' && e.currentTarget.dataset.sub) { const parent = e.currentTarget._parentItem; e.currentTarget.remove(); if (parent) parent.focus(); }
+    else if (e.key === 'Home' && items.length) { e.preventDefault(); items[0].focus(); }
+    else if (e.key === 'End' && items.length) { e.preventDefault(); items[items.length - 1].focus(); }
   }
   function place(el, x, y, altX) {
     const r = el.getBoundingClientRect();
@@ -119,7 +134,11 @@
     el.style.left = left + 'px'; el.style.top = top + 'px';
   }
   UI.placeAt = place;
-  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu')) UI.closeMenu(); });
+  document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.menu')) return;
+  menuSuppressed = menuTrigger && menuTrigger.contains(e.target) ? menuTrigger : null;
+  UI.closeMenu();
+});
   addEventListener('blur', () => UI.closeMenu());
   (function longPress() {
     let timer = null, start = null, fired = 0;

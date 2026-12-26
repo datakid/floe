@@ -198,7 +198,7 @@
       has && ['Unpivot\u2026', 'fa-table-cells', sd('Unpivot', { ids: A.result.schema.map((c) => c.name).filter((n) => !sel().includes(n)) })],
       has && ['Window function\u2026', 'fa-chart-line', sd('Window', { op: 'cumsum', col: sel()[0] }), 'running total rank lag lead'],
       has && ['Merge queries\u2026', 'fa-code-merge', () => UI.mergeDialog({ qid: Store.ui.activeQid, insertAt: Store.activeIndex() + 1, kind: { type: 'Merge' } }), 'join lookup'],
-      has && ['Append queries\u2026', 'fa-object-ungroup', sd('Append', { others: [], mode: 'diagonal' }), 'union'],
+      has && ['Append queries\u2026', 'fa-table-list', sd('Append', { others: [], mode: 'diagonal' }), 'union'],
       has && ['Custom SQL\u2026', 'fa-terminal', sd('CustomSql', { sql: 'SELECT *\nFROM self\nLIMIT 100' })],
       has && ['Quality overview', 'fa-gauge-high', () => { Store.setUI({ rightTab: 'overview' }); A.setPane('steps'); }],
       has && ['Profile selected column', 'fa-chart-simple', () => { Store.setUI({ rightTab: 'profile' }); A.loadProfile(); }],
