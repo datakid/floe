@@ -359,6 +359,21 @@
         joined = joined.filter(pl.col("__present").is_not_null())
     return joined.drop(left_keys + right_keys + ["__present"])`,
     'def floe_scan_csv': `def floe_scan_csv(path: Path, separator: str = ",", has_header: bool = True, skip_rows: int = 0, encoding: str = "utf-8") -> pl.LazyFrame:
+    if encoding == "auto":
+        import codecs
+        encoding = "utf-8"
+        with open(path, "rb") as stream:
+            if stream.read(2) in (b"\\xff\\xfe", b"\\xfe\\xff"):
+                encoding = "utf-16"
+            else:
+                stream.seek(0)
+                decoder = codecs.getincrementaldecoder("utf-8")()
+                try:
+                    while chunk := stream.read(1 << 20):
+                        decoder.decode(chunk)
+                    decoder.decode(b"", True)
+                except UnicodeDecodeError:
+                    encoding = "windows-1252"
     options = dict(separator=separator, has_header=False, skip_rows=skip_rows, infer_schema=False)
     if encoding.lower().replace("-", "").replace("_", "") in ("utf8", "utf8sig", "ascii"):
         raw = pl.scan_csv(path, **options)

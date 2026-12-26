@@ -168,11 +168,11 @@
     const hd = h('input', { type: 'checkbox', checked: info.header !== false });
     const prev = h('div');
     const draw = () => {
-      const rows = info.preview || [];
+      const rows = info.kind === 'csv' && info.sample !== undefined ? PQ.IO.parseCSV(info.sample, d.value, 30).rows : info.preview || [];
       UI.clear(prev).appendChild(h('div.mini-wrap', { style: { maxHeight: '340px' } }, h('table.mini-table', h('tbody', rows.slice(0, 30).map((r, i) => h('tr', { style: i === 0 && hd.checked ? { fontWeight: 700, background: 'var(--accent-2)' } : null }, (info.kind === 'csv' ? reparse(r) : r).map((v) => h('td', v === null ? '' : String(v)))))))));
     };
-    const reparse = (r) => r;
     hd.addEventListener('change', draw);
+    ['input', 'change'].forEach((t) => d.addEventListener(t, draw));
     draw();
     const body = h('div.col',
       info.kind === 'csv' ? h('div.callout.ok', UI.icon('fa-check'), h('div', 'Detected ', h('b', info.delimiter === '\t' ? 'Tab' : info.delimiter), ' · ', h('b', info.encoding), ' · ', h('b', info.locale), info.header ? ' · header' : ' · no header')) : null,
@@ -187,26 +187,38 @@
     });
   }
 
-  UI.folderDialog = function () {
+  UI.folderDialog = function (selected) {
     const folders = UI.App.folders();
     if (!folders.length) {
       UI.modal({ title: 'From Folder', icon: 'fa-folder-open', body: h('div.col', h('p', 'Combine every file in a folder with the same transform — Power Query\'s most loved feature.'), h('p.muted', 'Pick a folder from your computer (its files are copied into this workspace), or load the sample data which includes a folder of monthly CSV exports.')), footer: [h('button.btn', { on: { click: () => { UI.closeMenu(); UI.$$('.modal-back').forEach((m) => m.remove()); UI.App.loadSamples(); } } }, 'Load samples')], okLabel: 'Choose folder…', onOk: () => UI.App.addFolder() });
       return;
     }
-    const f = W.select(folders, folders[0]);
+    const f = W.select(folders, typeof selected === 'string' && folders.includes(selected) ? selected : folders[0]);
     const pat = W.text('*.csv');
     const fmt = W.select([['csv', 'CSV / text'], ['excel', 'Excel (first sheet)'], ['json', 'JSON']], 'csv');
-    const delim = W.select([[';', 'Semicolon ;'], [',', 'Comma ,'], ['\t', 'Tab'], ['|', 'Pipe |']], ';');
-    const loc = W.select(Object.keys(PQ.LOCALES).map((k) => [k, PQ.LOCALES[k].label]), 'de-DE');
+    const delim = W.select([[';', 'Semicolon ;'], [',', 'Comma ,'], ['\t', 'Tab'], ['|', 'Pipe |']], ',');
+    const loc = W.select(Object.keys(PQ.LOCALES).map((k) => [k, PQ.LOCALES[k].label]), Store.project.settings.locale);
+    let seq = 0, touched = false, m;
+    [delim, loc].forEach((x) => ['input', 'change'].forEach((t) => x.addEventListener(t, () => { touched = true; })));
     const list = h('div');
     const upd = () => {
       const re = PQ.globToRegex(pat.value || '*');
       const files = UI.App.files.filter((x) => x.folder === f.value && re.test(x.name));
       UI.clear(list).append(h('div.field-label', files.length + ' file' + (files.length === 1 ? '' : 's') + ' match'), h('ul', { style: { margin: '4px 0', paddingLeft: '18px', fontSize: '12px' } }, files.map((x) => h('li', x.name, h('span.faint', ' · ' + UI.fmtBytes(x.size))))));
-      if (files.length) { const guess = files[0].name.split('.').pop().toLowerCase(); if (/xls/.test(guess)) fmt.value = 'excel'; }
+      const n = ++seq;
+      if (!touched && files.length && /\.(csv|tsv|txt)$/i.test(files[0].name)) UI.Engine.call('inspectFile', { fileId: files[0].id }).then((info) => { if (n !== seq || touched || info.kind !== 'csv') return; if (info.delimiter) delim.value = info.delimiter; if (info.locale) loc.value = info.locale; }).catch((e) => UI.report('folder', e));
     };
-    [f, pat].forEach((x) => x.addEventListener('input', upd)); upd();
-    UI.modal({
+    const setFolder = () => {
+      const count = {};
+      UI.App.files.filter((x) => x.folder === f.value).forEach((x) => { const e = x.name.split('.').pop().toLowerCase(); count[e] = (count[e] || 0) + 1; });
+      const ext = Object.keys(count).sort((a, b) => count[b] - count[a])[0] || '';
+      pat.value = ext ? '*.' + ext : '*';
+      fmt.value = /xls/.test(ext) ? 'excel' : /json/.test(ext) ? 'json' : 'csv';
+      upd();
+    };
+    f.addEventListener('input', setFolder); pat.addEventListener('input', upd); setFolder();
+    m = UI.modal({
+      footer: [h('button.btn', { on: { click: () => { m.close(true); UI.App.addFolder(); } } }, UI.icon('fa-folder-plus'), 'Add another folder…')],
       title: 'Combine files from folder', icon: 'fa-folder-open', size: 'wide',
       body: h('div.col', h('div.grid-3', W.field('Folder', f), W.field('File pattern', pat), W.field('Format', fmt)), h('div.grid-2', W.field('CSV delimiter', delim), W.field('Locale', loc)), list, h('div.faint', { style: { fontSize: '12px' } }, 'Columns unioned by name. Adds ', h('code', 'Source.Name'), '.')),
       okLabel: 'Combine',
@@ -462,7 +474,7 @@
   UI.aboutDialog = function () {
     const i = PQ.Platform.info;
     const eng = UI.NativeEngine.status();
-    UI.modal({ title: 'About', body: h('div.about',
+    UI.modal({ title: 'About', footer: [h('button.btn', { on: { click: () => UI.copy(UI.diagnostics()) } }, UI.icon('fa-copy'), 'Copy diagnostics')], body: h('div.about',
       UI.logo(),
       h('h3', PQ.BRAND.name), h('div.faint', PQ.BRAND.tagline + ' · ' + i.version),
       h('div.row', { style: { justifyContent: 'center', flexWrap: 'wrap', marginTop: '10px' } },

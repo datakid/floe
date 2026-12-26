@@ -22,6 +22,7 @@
 
   App.boot = async function () {
     App.applyTheme();
+    PQ.Platform.onUpdate = () => UI.toast('A new version of Floe is ready.', 'ok', { ms: 60000, actions: [{ label: 'Reload', run: () => { Store.flush(); location.reload(); } }] });
     await PQ.Platform.init();
     await Store.init();
     renderEnvBadge();
@@ -40,6 +41,7 @@
     Store.on((kind) => onStoreChange(kind));
     UI.Engine.onState(renderEngineState);
     App.grid = new UI.Grid($('#grid'), {
+      onExpired: () => App.refresh({ keepScroll: true }),
       onSelect: (cols) => { Store.ui.selCols = cols; renderRibbonState(); if (Store.ui.rightTab === 'profile') loadProfile(); },
       onColMenu: (c, anchor) => columnMenu(c, anchor),
       onTypeMenu: (c, anchor) => typeMenu(c, anchor),
@@ -47,6 +49,7 @@
       filtered: (name) => filteredCols().has(name),
     });
     renderAll();
+    if (Store.recovery && Store.recovery.raw) UI.toast('Your last project could not be opened: ' + Store.recovery.message + '. A copy was kept.', 'err', { ms: 60000, actions: [{ label: 'Download copy', run: () => UI.download('recovered.floe', Store.recovery.raw, 'application/json') }] });
     setPane('data');
     try {
       await Promise.all([UI.Engine.start(), UI.NativeEngine.init()]);
@@ -126,7 +129,7 @@
       return;
     }
     if (kind === 'project') {
-      UI.Engine.setProject(Store.project).then(() => App.refresh());
+      UI.Engine.setProject(Store.project).catch(() => UI.Engine.booted).then(() => App.refresh()).catch((e) => UI.report('refresh', e));
       renderAll();
     } else renderAll();
   }
@@ -186,7 +189,8 @@
             upd = await P.readIfChanged(hnd, f, ask);
           }
           if (!upd) continue;
-          await UI.Engine.call('updateFile', { id: f.id, buf: upd.buf || null, blob: upd.blob || null, mtime: upd.mtime }, null, upd.buf ? [upd.buf] : []);
+          const saved = await UI.Engine.call('updateFile', { id: f.id, buf: upd.buf || null, blob: upd.blob || null, mtime: upd.mtime }, null, upd.buf ? [upd.buf] : []);
+          if (saved && saved.persisted === false && !App.persistWarned) { App.persistWarned = true; UI.toast('The updated copy of ' + f.name + ' could not be saved and will not survive a reload.', 'warn', { ms: 10000 }); }
           n++;
         } catch (e) { if (e && e.name === 'NotFoundError') { if (!P.native) P.fileHandles.del(f.id); UI.toast(f.name + ' was moved or deleted on disk; using the last copy.', 'warn'); } }
       }
@@ -234,7 +238,7 @@
     if (!r || !r.files.length) return;
     await App.addFiles(r.files, r.folder);
     UI.toast(r.folder + ' · ' + PQ.plural(r.files.length, 'file'), 'ok');
-    UI.folderDialog();
+    UI.folderDialog(r.folder);
   };
   App.loadSamples = async function () {
     App.busy('Generating sample data', false);
@@ -391,6 +395,7 @@
     const file = await PQ.Platform.pickOneDataFile();
     if (!file) return;
     const [rec] = await App.addFiles([file]);
+    if (!rec) return;
     Store.edit('Relink source', (p) => { const s = p.queries.find((x) => x.id === q.id).steps[0].kind.source; s.fileId = rec.id; s.fileName = rec.name; });
   }
 
@@ -573,7 +578,7 @@
       UI.icon(f.kind === 'excel' ? 'fa-file-excel' : f.kind === 'json' ? 'fa-file-code' : f.kind === 'parquet' ? 'fa-cubes' : f.kind === 'arrow' ? 'fa-cube' : 'fa-file-csv', 'fa-fw muted'),
       h('span.grow', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, f.name),
       h('span.f-actions', !f.folder ? h('button.icon-btn', { title: 'Load into a new query', 'aria-label': 'Load ' + f.name, on: { click: () => UI.navigator(f.id) } }, UI.icon('fa-plus')) : null,
-        h('button.icon-btn.danger', { title: 'Remove file', 'aria-label': 'Remove ' + f.name, on: { click: async () => { await UI.Engine.call('removeFile', { id: f.id }); await App.reloadFiles(); App.refresh(); } } }, UI.icon('fa-trash'))));
+        h('button.icon-btn.danger', { title: 'Remove file', 'aria-label': 'Remove ' + f.name, on: { click: async () => { const used = Store.project.queries.filter((q) => q.steps.some((s) => s.kind.type === 'Source' && s.kind.source && (s.kind.source.fileId === f.id || (f.folder && s.kind.source.folder === f.folder)))); if (used.length && !(await UI.confirm('Remove ' + f.name + '?', 'Used by ' + used.map((q) => q.name).join(', ') + '. Undo cannot restore the file.', 'Remove'))) return; await UI.Engine.call('removeFile', { id: f.id }); await PQ.Platform.fileHandles.del(f.id); await App.reloadFiles(); App.refresh(); } } }, UI.icon('fa-trash'))));
     loose.forEach((f) => { const li = item(f); li.addEventListener('dblclick', () => UI.navigator(f.id)); ul.appendChild(li); });
     folders.forEach((fd) => { ul.appendChild(h('li.f-folder', UI.icon('fa-folder'), ' ', fd, ' ', h('button.link-btn', { style: { fontSize: '10px' }, on: { click: UI.folderDialog } }, 'combine'))); App.files.filter((f) => f.folder === fd).forEach((f) => ul.appendChild(item(f))); });
     $('#drop-hint').classList.toggle('hidden', App.files.length > 3);

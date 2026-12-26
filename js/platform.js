@@ -350,6 +350,8 @@
       return;
     }
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
+      const had = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && P.onUpdate) P.onUpdate(); });
       navigator.serviceWorker.register('sw.js').then((reg) => { P.sw = reg; }).catch(() => {});
     }
   };

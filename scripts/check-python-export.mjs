@@ -53,6 +53,8 @@ C.push(
   ['src_noheader', [csvSource('s_noheader.csv', { header: false })]],
   ['src_skip', [csvSource('s_skip.csv', { skipRows: 2 })]],
   ['src_latin1', [csvSource('s_latin1.csv', { encoding: 'windows-1252' })]],
+  ['src_auto_utf8', [csvSource('s_quotes.csv', { encoding: 'auto' })]],
+  ['src_auto_latin1', [csvSource('s_latin1.csv', { encoding: 'auto' })]],
   ['src_bom', [csvSource('s_bom.csv')]],
   ['src_crlf', [csvSource('s_crlf.csv')]],
   ['src_quotes', [csvSource('s_quotes.csv')]],

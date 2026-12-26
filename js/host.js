@@ -3,16 +3,20 @@
   const E = PQ.Engine;
   const Host = (PQ.Host = {});
 
-  const results = new Map();
-  function keep(t) {
+  const results = new Map(), drafts = new Map();
+  function keep(t, draft) {
+    const pool = draft ? drafts : results;
     const id = PQ.uid('res');
-    results.set(id, t);
-    while (results.size > 12) results.delete(results.keys().next().value);
+    pool.set(id, t);
+    while (pool.size > 12) pool.delete(pool.keys().next().value);
     return id;
   }
   function need(id) {
-    const t = results.get(id);
+    const pool = results.has(id) ? results : drafts;
+    const t = pool.get(id);
     if (!t) throw new Error('Result expired — re-run the query');
+    pool.delete(id);
+    pool.set(id, t);
     return t;
   }
 
@@ -117,10 +121,11 @@
     const next = Object.assign({}, rec, { buf: m.buf || null, blob, size: m.buf ? m.buf.byteLength : blob ? blob.size : 0, mtime: m.mtime || Date.now() });
     PQ.Files.set(rec.id, next);
     if (PQ.IO.parquetForget) PQ.IO.parquetForget(rec.id);
-    try { await PQ.IDB.put(next); } catch (e) { }
+    let persisted = true;
+    try { await PQ.IDB.put(next); } catch (e) { persisted = false; }
     E.clearCache();
-    results.clear();
-    return { file: { id: next.id, name: next.name, size: next.size, mtime: next.mtime, folder: next.folder || '', kind: PQ.IO.fileKind(next.name) } };
+    results.clear(); drafts.clear();
+    return { persisted, file: { id: next.id, name: next.name, size: next.size, mtime: next.mtime, folder: next.folder || '', kind: PQ.IO.fileKind(next.name) } };
   };
   H.storageInfo = function () {
     let bytes = 0;
@@ -139,7 +144,7 @@
   };
 
   H.setProject = function (m) { E.setProject(m.project); return { ok: true }; };
-  H.clearCache = function () { E.clearCache(); results.clear(); derived.clear(); return { ok: true }; };
+  H.clearCache = function () { E.clearCache(); results.clear(); drafts.clear(); derived.clear(); return { ok: true }; };
 
   H.evaluate = function (m, progress) {
     const base = E.getProject();
@@ -154,7 +159,7 @@
       const out = { states: r.states, truncated: r.truncated, ms: performance.now() - t0, failedAt: r.failedAt };
       if (r.table) {
         const d = m.draft ? {} : derivedFor(r.fp);
-        out.resultId = keep(r.table);
+        out.resultId = keep(r.table, !!m.draft);
         out.n = r.table.n;
         out.schema = r.table.schema();
         out.quality = d.quality || (d.quality = E.quality(r.table));
@@ -169,7 +174,7 @@
     if (m.index <= 0) return { schema: [] };
     const r = E.evaluate(m.qid, m.index - 1, 'preview');
     if (!r.table) return { schema: [], error: 'An earlier step has an error' };
-    return { schema: r.table.schema(), resultId: keep(r.table), n: r.table.n };
+    return { schema: r.table.schema(), resultId: keep(r.table, true), n: r.table.n };
   };
 
   H.page = (m) => ({ rows: E.page(need(m.resultId), m.offset, m.count) });

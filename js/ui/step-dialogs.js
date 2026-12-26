@@ -33,7 +33,7 @@
     wrap.get = el.get;
     return wrap;
   };
-  W.rows = (items, make, blank, addLabel, onChange) => {
+  W.rows = (items, make, blank, addLabel, onChange, allowEmpty) => {
     const list = h('div.list-rows');
     const rows = [];
     const add = (it) => {
@@ -41,7 +41,7 @@
       const rowEl = h('div.list-row', h('div.grow', r.el), h('button.icon-btn.danger', { type: 'button', 'aria-label': 'Remove', on: { click: () => { rows.splice(rows.indexOf(r), 1); rowEl.remove(); onChange && onChange(); } } }, UI.icon('fa-xmark')));
       rows.push(r); list.appendChild(rowEl);
     };
-    (items && items.length ? items : [blank()]).forEach(add);
+    (items && items.length ? items : allowEmpty ? [] : [blank()]).forEach(add);
     const el = h('div.col', list, h('div', h('button.btn.sm', { type: 'button', on: { click: () => { add(blank()); onChange && onChange(); } } }, UI.icon('fa-plus'), addLabel || 'Add')));
     el.get = () => rows.map((r) => r.get());
     return el;
@@ -63,14 +63,14 @@
   };
   F.ChangeType = (k, ctx) => {
     const r = W.rows(k.changes, (c, ch) => {
-      const a = W.colSelect(ctx.schema, c.col), b = W.select(TYPE_OPTS, c.type || 'text'), l = W.select([['', 'Project locale']].concat(Object.keys(PQ.LOCALES).map((x) => [x, x])), c.locale || '');
+      const a = W.colSelect(ctx.schema, c.col), b = W.select(TYPE_OPTS, c.type || 'text'), l = W.select([['', k.locale ? 'Step locale (' + k.locale + ')' : 'Project locale']].concat(Object.keys(PQ.LOCALES).map((x) => [x, x])), c.locale || '');
       [a, b, l].forEach((x) => onAny(x, ch));
       return { el: h('div.grid-3', a, b, l), get: () => ({ col: a.value, type: b.value, locale: l.value || undefined }) };
     }, () => ({ col: ctx.schema[0] ? ctx.schema[0].name : '', type: 'text' }), 'Add column', ctx.changed);
     const onErr = onAny(W.select([['error', 'Mark cell as error'], ['null', 'Set to null'], ['keep', 'Null + <col>_error column'], ['fail', 'Fail step']], k.onError || 'error'), ctx.changed);
     return {
       el: h('div.col', W.field('Column · Type · Locale', r), W.field('On conversion error', onErr)),
-      get: () => ({ type: 'ChangeType', changes: r.get().filter((c) => c.col), onError: onErr.value }),
+      get: () => ({ type: 'ChangeType', changes: r.get().filter((c) => c.col), onError: onErr.value, locale: k.locale }),
     };
   };
   F.Filter = (k, ctx) => {
@@ -79,24 +79,38 @@
     const OPS = [['eq', 'equals'], ['ne', 'does not equal'], ['gt', 'greater than'], ['ge', 'greater or equal'], ['lt', 'less than'], ['le', 'less or equal'], ['contains', 'contains'], ['not_contains', 'does not contain'], ['starts', 'begins with'], ['ends', 'ends with'], ['null', 'is null'], ['not_null', 'is not null']];
     const NEEDS_VALUE = new Set(['eq', 'ne', 'gt', 'ge', 'lt', 'le', 'contains', 'not_contains', 'starts', 'ends']);
     const join = onAny(W.select([['and', 'All conditions (AND)'], ['or', 'Any condition (OR)']], b.join), ctx.changed);
+    const inList = b.conds.filter((c) => c.op === 'in' || c.op === 'not_in');
     const conds = W.rows(b.conds.filter((c) => c.op !== 'in' && c.op !== 'not_in'), (c, ch) => {
       const col = W.colSelect(ctx.schema, c.col), op = W.select(OPS, c.op), val = W.text(c.value, { placeholder: 'Value (@Param allowed in advanced mode)' });
       const sync = () => { val.style.visibility = op.value === 'null' || op.value === 'not_null' ? 'hidden' : ''; val.classList.toggle('invalid', NEEDS_VALUE.has(op.value) && val.value === ''); };
       [col, op, val].forEach((x) => onAny(x, () => { sync(); ch(); }));
       sync();
       return { el: h('div.grid-3', col, op, val), get: () => ({ col: col.value, op: op.value, value: val.value, numeric: !['contains', 'not_contains', 'starts', 'ends'].includes(op.value) && ['int', 'number'].includes((ctx.schema.find((s) => s.name === col.value) || {}).type) }) };
-    }, () => ({ col: (ctx.schema[0] || {}).name, op: 'eq', value: '' }), 'Add condition', ctx.changed);
-    const inList = b.conds.filter((c) => c.op === 'in' || c.op === 'not_in');
+    }, () => ({ col: (ctx.schema[0] || {}).name, op: 'eq', value: '' }), 'Add condition', ctx.changed, inList.length > 0);
+const lists = W.rows(inList, (c, ch) => {
+  const known = new Map((c.values || []).map((v) => [v === null ? '(null)' : String(v), v]));
+  const col = W.colSelect(ctx.schema, c.col), op = W.select([['in', 'is one of'], ['not_in', 'is not one of']], c.op);
+  const box = h('textarea.input', { rows: 3, placeholder: 'One value per line', 'aria-label': 'Values, one per line' });
+  box.value = [...known.keys()].join('\n');
+  [col, op, box].forEach((x) => onAny(x, ch));
+  return {
+    el: h('div.grid-3', col, op, box),
+    get: () => {
+      const type = (ctx.schema.find((s) => s.name === col.value) || {}).type, numeric = type === 'int' || type === 'number';
+      return { col: col.value, op: op.value, values: box.value.split('\n').filter((x) => x !== '').map((x) => (known.has(x) ? known.get(x) : x === '(null)' ? null : numeric && !isNaN(+x) ? +x : x)) };
+    },
+  };
+}, () => ({ col: (ctx.schema[0] || {}).name, op: 'in', values: [] }), 'Add value list', ctx.changed, true);
     const fx = UI.formulaEditor({ value: k.formula || (k.builder ? PQ.Engine.builderToFormula(k.builder) : ''), schema: ctx.schema, params: ctx.params, onChange: ctx.changed, emptyText: 'A True/False formula, e.g. [Sales] > 1000 and [Region] = "EU"' });
-    const builderEl = h('div.col', W.field('Keep rows where', join), conds, inList.length ? h('div.faint', { style: { fontSize: '12px' } }, 'And ', h('code', PQ.Engine.builderToFormula({ conds: inList }))) : null);
+    const builderEl = h('div.col', W.field('Keep rows where', join), conds, lists);
     const advEl = h('div', W.field('Keep rows where this formula is true', fx.el));
     const seg = h('div.seg', h('button', { type: 'button', class: mode === 'builder' ? 'on' : '' }, 'Basic'), h('button', { type: 'button', class: mode === 'advanced' ? 'on' : '' }, 'Advanced (formula)'));
     const show = () => { builderEl.classList.toggle('hidden', mode !== 'builder'); advEl.classList.toggle('hidden', mode !== 'advanced'); seg.children[0].classList.toggle('on', mode === 'builder'); seg.children[1].classList.toggle('on', mode === 'advanced'); };
     seg.children[0].addEventListener('click', () => { mode = 'builder'; show(); ctx.changed(); });
     seg.children[1].addEventListener('click', () => { if (mode === 'builder') fx.set(PQ.Engine.builderToFormula(getBuilder())); mode = 'advanced'; show(); ctx.changed(); });
-    const getBuilder = () => ({ join: join.value, conds: conds.get().filter((c) => c.col).concat(inList) });
+    const getBuilder = () => ({ join: join.value, conds: conds.get().filter((c) => c.col).concat(lists.get()) });
     show();
-    return { el: h('div.col', seg, builderEl, advEl), get: () => (mode === 'builder' ? { type: 'Filter', mode: 'builder', builder: getBuilder() } : { type: 'Filter', mode: 'advanced', formula: fx.get() }), valid: () => (mode === 'builder' ? conds.get().every((c) => !NEEDS_VALUE.has(c.op) || String(c.value) !== '') : fx.validation() && fx.validation().ok) };
+    return { el: h('div.col', seg, builderEl, advEl), get: () => (mode === 'builder' ? { type: 'Filter', mode: 'builder', builder: getBuilder() } : { type: 'Filter', mode: 'advanced', formula: fx.get() }), valid: () => (mode === 'builder' ? lists.get().every((c) => c.values.length) && conds.get().every((c) => !NEEDS_VALUE.has(c.op) || String(c.value) !== '') : fx.validation() && fx.validation().ok) };
   };
   F.Sort = (k, ctx) => {
     const r = W.rows(k.by, (b, ch) => { const c = W.colSelect(ctx.schema, b.col), d = W.select([['asc', 'Ascending ↑'], ['desc', 'Descending ↓']], b.desc ? 'desc' : 'asc'); onAny(c, ch); onAny(d, ch); return { el: h('div.grid-2', c, d), get: () => ({ col: c.value, desc: d.value === 'desc', nullsLast: true }) }; }, () => ({ col: (ctx.schema[0] || {}).name }), 'Add sort level', ctx.changed);
@@ -169,7 +183,7 @@
     return { el: h('div.col', W.field('New column name', nm), r, W.field('Else', els.el)), get: () => ({ type: 'ConditionalColumn', name: nm.value.trim(), rules: r.get().filter((x) => x.when.trim()), else: els.get() }), valid: () => nm.value.trim() && editors.every((e) => !e.get().trim() || (e.validation() && e.validation().ok)) };
   };
   F.IndexColumn = (k, ctx) => { const nm = onAny(W.text(k.name || 'Index'), ctx.changed), s = onAny(W.num(k.start === undefined ? 1 : k.start), ctx.changed), st = onAny(W.num(k.step === undefined ? 1 : k.step), ctx.changed); const first = h('input', { type: 'checkbox', checked: k.first !== false }); onAny(first, ctx.changed); return { el: h('div.col', h('div.grid-3', W.field('Name', nm), W.field('Start', s), W.field('Increment', st)), h('label.check', first, 'Insert as first column')), get: () => ({ type: 'IndexColumn', name: nm.value.trim() || 'Index', start: +s.value, step: +st.value, first: first.checked }) }; };
-  F.DuplicateColumn = (k, ctx) => { const c = onAny(W.colSelect(ctx.schema, k.col || ctx.focusCol), ctx.changed), nm = onAny(W.text(k.name || ''), { placeholder: '<column> - Copy' }); onAny(nm, ctx.changed); return { el: h('div.grid-2', W.field('Column', c), W.field('New name', nm)), get: () => ({ type: 'DuplicateColumn', col: c.value, name: nm.value.trim() || undefined }) }; };
+  F.DuplicateColumn = (k, ctx) => { const c = onAny(W.colSelect(ctx.schema, k.col || ctx.focusCol), ctx.changed), nm = W.text(k.name || '', { placeholder: '<column> - Copy' }); onAny(nm, ctx.changed); return { el: h('div.grid-2', W.field('Column', c), W.field('New name', nm)), get: () => ({ type: 'DuplicateColumn', col: c.value, name: nm.value.trim() || undefined }) }; };
   F.GroupBy = (k, ctx) => {
     const keys = W.colMulti(ctx.schema, k.keys, ctx.changed);
     const numCols = ctx.schema.filter((c) => c.type === 'int' || c.type === 'number');
@@ -203,7 +217,7 @@
   };
   F.Window = (k, ctx) => {
     const op = onAny(W.select([['cumsum', 'Running total'], ['row_number', 'Row number'], ['rank', 'Rank (descending)'], ['dense_rank', 'Dense rank (descending)'], ['diff', 'Change from previous'], ['cummax', 'Running max'], ['cummin', 'Running min'], ['pct_change', '% change from previous'], ['rolling_sum', 'Rolling sum'], ['rolling_min', 'Rolling min'], ['rolling_max', 'Rolling max'], ['rolling_std', 'Rolling std deviation'], ['lag', 'Previous value (lag)'], ['lead', 'Next value (lead)'], ['pct_of_total', '% of total'], ['moving_avg', 'Moving average']], k.op || 'cumsum'), ctx.changed);
-    const col = onAny(W.colSelect(ctx.schema, k.col || ctx.focusCol), ctx.changed), nm = onAny(W.text(k.name || ''), { placeholder: 'auto' }); onAny(nm, ctx.changed);
+    const col = onAny(W.colSelect(ctx.schema, k.col || ctx.focusCol), ctx.changed), nm = W.text(k.name || '', { placeholder: 'auto' }); onAny(nm, ctx.changed);
     const part = W.colMulti(ctx.schema, k.partition, ctx.changed), ord = onAny(W.colSelect(ctx.schema, k.orderBy, { empty: '(current order)' }), ctx.changed), n = onAny(W.num(k.n || 1, { min: 1 }), ctx.changed);
     const fN = W.field('N (offset / window)', n), fC = W.field('Column', col);
     const sync = () => { fN.classList.toggle('hidden', !['lag', 'lead', 'moving_avg', 'rolling_sum', 'rolling_min', 'rolling_max', 'rolling_std'].includes(op.value)); fC.classList.toggle('hidden', op.value === 'row_number'); };

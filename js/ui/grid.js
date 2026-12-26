@@ -122,21 +122,41 @@
         this.pages.set(pi, rows);
         if (this.pages.size > 60) { const k = this.pages.keys().next().value; if (k !== 0) this.pages.delete(k); }
         this.paint(true);
-      } catch (e) { }
+      } catch (e) { if (this.result === res && /expired/i.test(e.message) && this.opts.onExpired) this.opts.onExpired(); }
       finally { this.loading.delete(pi); }
+    }
+    metrics() {
+      const headH = this.head.offsetHeight, vh = this.el.clientHeight;
+      const virt = (this.result ? this.result.n : 0) * this.rowH, height = Math.min(virt, 12e6);
+      const k = virt > height ? (headH + virt - vh) / Math.max(1, headH + height - vh) : 1;
+      return { headH, vh, height, k, top: this.el.scrollTop * k };
+    }
+    reveal(r, c) {
+      if (!this.result) return;
+      this.focus = { r: Math.max(0, Math.min(this.result.n - 1, r)), c: Math.max(0, Math.min(this.result.schema.length - 1, c)) };
+      const m = this.metrics(), y = this.focus.r * this.rowH;
+      if (y < m.top) this.el.scrollTop = y / m.k;
+      else if (y + m.headH + this.rowH > m.top + m.vh) this.el.scrollTop = (y + m.headH + this.rowH - m.vh) / m.k;
+      let x = RN_W;
+      for (let i = 0; i < this.focus.c; i++) x += this.width(this.result.schema[i].name, this.result.schema[i].type);
+      const col = this.result.schema[this.focus.c], w = this.width(col.name, col.type);
+      if (x - RN_W < this.el.scrollLeft) this.el.scrollLeft = x - RN_W;
+      else if (x + w > this.el.scrollLeft + this.el.clientWidth) this.el.scrollLeft = x + w - this.el.clientWidth;
+      this.paint();
     }
     paint() {
       const r = this.result;
       if (!r) { UI.clear(this.body); return; }
       const total = r.n;
       const tw = this.totalWidth();
-      this.body.style.height = total * this.rowH + 'px';
+      const m = this.metrics();
+      this.body.style.height = m.height + 'px';
       this.body.style.width = tw + 'px';
       this.inner.style.width = tw + 'px';
-      const headH = this.head.offsetHeight;
-      const top = Math.max(0, this.el.scrollTop - headH);
-      const vh = this.el.clientHeight;
-      const r0 = Math.max(0, Math.floor(top / this.rowH) - 5), r1 = Math.min(total, Math.ceil((top + vh) / this.rowH) + 5);
+      const top = Math.max(0, m.top - m.headH), vh = m.vh, shift = this.el.scrollTop - m.top;
+      let r0 = Math.max(0, Math.floor(top / this.rowH) - 5);
+      r0 -= r0 % 2;
+      const r1 = Math.min(total, Math.ceil((top + vh) / this.rowH) + 5);
       const left = this.el.scrollLeft, vw = this.el.clientWidth;
       const xs = []; let x = RN_W;
       r.schema.forEach((c) => { const w = this.width(c.name, c.type); xs.push([x, w]); x += w; });
@@ -145,7 +165,7 @@
       for (let p = Math.floor(r0 / PAGE); p <= Math.floor(Math.max(r0, r1 - 1) / PAGE); p++) this.fetchPage(p);
       const frag = document.createDocumentFragment();
       for (let row = r0; row < r1; row++) {
-        const rowEl = h('div.g-row', { style: { top: row * this.rowH + 'px', width: tw + 'px' } });
+        const rowEl = h('div.g-row', { style: { top: row * this.rowH + shift + 'px', width: tw + 'px' } });
         rowEl.appendChild(h('div.g-rownum', String(row + 1)));
         if (c0 > 0) rowEl.appendChild(h('div', { style: { width: xs[c0][0] - RN_W + 'px', flex: 'none' } }));
         const page = this.pages.get(Math.floor(row / PAGE));
@@ -167,11 +187,11 @@
       const mv = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageDown: [20, 0], PageUp: [-20, 0] }[e.key];
       if (mv) {
         e.preventDefault();
-        this.focus = { r: Math.max(0, Math.min(this.result.n - 1, r + mv[0])), c: Math.max(0, Math.min(this.result.schema.length - 1, c + mv[1])) };
-        const y = this.focus.r * this.rowH + this.head.offsetHeight;
-        if (y < this.el.scrollTop + this.head.offsetHeight) this.el.scrollTop = y - this.head.offsetHeight;
-        else if (y + this.rowH > this.el.scrollTop + this.el.clientHeight) this.el.scrollTop = y + this.rowH - this.el.clientHeight;
-        this.paint();
+        this.reveal(r + mv[0], c + mv[1]);
+      } else if (e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        const home = e.key === 'Home';
+        this.reveal(e.ctrlKey || e.metaKey ? (home ? 0 : this.result.n - 1) : r, home ? 0 : this.result.schema.length - 1);
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
         if (window.getSelection && String(window.getSelection())) return;
         e.preventDefault();

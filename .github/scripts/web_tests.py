@@ -15,6 +15,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch(**options)
     page = browser.new_page()
     lines = []
+    errors = []
     outcome = {}
 
     def on_console(msg):
@@ -32,7 +33,7 @@ with sync_playwright() as p:
             outcome["done"] = True
 
     page.on("console", on_console)
-    page.on("pageerror", lambda e: lines.append(f"PAGE ERROR {e}"))
+    page.on("pageerror", lambda e: (errors.append(str(e)), lines.append(f"PAGE ERROR {e}")))
     page.goto(url)
     waited = 0
     while not outcome.get("done") and waited < timeout_ms:
@@ -45,4 +46,7 @@ if not outcome.get("done"):
     print("Tests did not finish within the time limit")
     sys.exit(1)
 print(f"{url}: {outcome['passed']} passed, {outcome['failed']} failed")
+if errors:
+    print(f"{len(errors)} page error(s): {errors[0][:300]}")
+    sys.exit(1)
 sys.exit(0 if outcome["failed"] == 0 and outcome["passed"] > 0 else 1)

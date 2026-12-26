@@ -498,7 +498,7 @@
       const { text, encoding } = decodeCached(rec);
       const sniff = IO.sniffCSV(text);
       const { rows } = IO.parseCSV(text, sniff.delimiter, 40);
-      return { kind: 'csv', encoding, ...sniff, preview: rows.map((r) => r.slice(0, 26)) };
+      return { kind: 'csv', encoding, ...sniff, preview: rows.map((r) => r.slice(0, 26)), sample: text.slice(0, 65536) };
     }
     if (kind === 'json') { const t = IO.readJSON(rec, 40); return { kind: 'json', preview: [t.names].concat(t.toRows(39).map((r) => r.map((v) => PQ.fmtValue(v)))) }; }
     throw new PQ.StepError('Unsupported file type: ' + rec.name);
@@ -527,6 +527,7 @@
   };
   IO.toXLSX = function (t, sheetName) {
     if (!PQ.lib('xlsx')) throw new PQ.StepError('Excel writer (SheetJS) failed to load — reload the app');
+    if (t.n + 1 > 1048576) throw new PQ.StepError('Excel holds at most 1,048,575 data rows. Export CSV or Parquet instead.');
     const aoa = [t.names].concat(t.toRows().map((row) => row.map((v) => (v instanceof CellError ? '#ERROR' : v instanceof Date ? v : v))));
     const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true, dateNF: 'yyyy-mm-dd' });
     Object.keys(ws).forEach((key) => {

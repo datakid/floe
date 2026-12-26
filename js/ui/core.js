@@ -45,6 +45,21 @@
   UI.logo = (cls) => { const s = document.createElement('span'); s.className = cls || ''; s.innerHTML = UI.LOGO; return s.firstChild; };
   UI.typeChip = (t, attrs) => h('span.t-ico', Object.assign({ dataset: { t: t || 'any' }, title: (PQ.TYPES[t] || PQ.TYPES.any).label }, attrs || {}), UI.typeIcon(t));
 
+  UI.errorLog = [];
+  const reported = new Set();
+  UI.diagnostics = () => JSON.stringify({ version: PQ.VERSION, native: PQ.Platform.native, os: PQ.Platform.os, browser: navigator.userAgent, engine: UI.Engine.state, restarts: UI.Engine.restarts, errors: UI.errorLog }, null, 2);
+  UI.report = (where, e) => {
+    if (!e || e.cancelled) return;
+    const message = String(e.message || e);
+    if (/ResizeObserver loop/.test(message)) return;
+    UI.errorLog.push({ at: new Date().toISOString(), where, message, stack: String(e.stack || '').split('\n').slice(0, 4).join('\n') });
+    if (UI.errorLog.length > 20) UI.errorLog.shift();
+    if (reported.has(message)) return;
+    reported.add(message);
+    UI.toast('Something went wrong: ' + message, 'err', { actions: [{ label: 'Copy details', run: () => UI.copy(UI.diagnostics()) }] });
+  };
+  addEventListener('error', (e) => UI.report('page', e.error || e.message));
+  addEventListener('unhandledrejection', (e) => UI.report('promise', e.reason));
   UI.toast = function (text, kind, opts) {
     opts = opts || {};
     const box = UI.$('#toasts');
@@ -246,7 +261,7 @@ if (toggled) return h('div.menu');
       console.error('Engine crashed', ev.message);
       crash('Engine crashed: ' + (ev.message || 'unknown error'));
     };
-    return Engine.ready.then(async () => {
+    return Engine.booted = Engine.ready.then(async () => {
       await Engine.call('init');
       if (Engine.lastProject) await Engine.call('setProject', { project: Engine.lastProject });
       Engine.state = 'idle'; notify();
@@ -311,12 +326,21 @@ if (toggled) return h('div.menu');
   const LS_KEY = 'floe.project.v1';
   try { if (!localStorage.getItem(LS_KEY) && localStorage.getItem('pqx.project.v1')) localStorage.setItem(LS_KEY, localStorage.getItem('pqx.project.v1')); } catch (e) { }
   Store.newProject = () => ({ format_version: PQ.Steps.FORMAT_VERSION, name: 'Untitled project', settings: { previewRows: 1000, locale: 'en-US' }, params: [], queries: [] });
-  Store.load = function () {
-    try { const raw = localStorage.getItem(LS_KEY); if (raw) return PQ.Steps.migrate(JSON.parse(raw)); } catch (e) { console.warn('Could not restore project', e); }
+  const BIG_KEY = 'floe.project.big';
+  Store.load = function (given) {
+    let raw = given || null;
+    try {
+      if (!raw) raw = localStorage.getItem(LS_KEY);
+      if (raw) return PQ.Steps.migrate(JSON.parse(raw));
+    } catch (e) { Store.recovery = { raw, message: e.message }; }
     return Store.newProject();
   };
+  const writeLocal = (text) => { localStorage.setItem(LS_KEY, text); localStorage.removeItem(BIG_KEY); };
   Store.init = async function () {
-    Store.project = Store.load();
+    let big = null;
+    try { if (localStorage.getItem(BIG_KEY)) big = await PQ.Platform.kv.get('project'); } catch (e) { big = null; }
+    Store.project = Store.load(big);
+    if (Store.recovery && Store.recovery.raw) await PQ.Platform.kv.set('recovery', Store.recovery.raw);
     Store.savedSnapshot = Store.project;
     let ui = {};
     try {
@@ -336,16 +360,21 @@ if (toggled) return h('div.menu');
   };
   let lastWrite = null;
   const persist = PQ.debounce(() => {
-    try {
-      lastWrite = JSON.stringify(Store.project);
-      localStorage.setItem(LS_KEY, lastWrite);
-      UI.setSaveState && UI.setSaveState(Store.dirty() && Store.linked() ? 'Unsaved changes' : Store.linked() ? 'Saved' : 'Autosaved in browser');
-    } catch (e) {
-      UI.setSaveState && UI.setSaveState('Browser storage full');
-      if (!persist.warned) { persist.warned = true; UI.toast('Could not autosave: browser storage is full. Save the project to a file to keep your work.', 'warn', { ms: 10000 }); }
+    const text = JSON.stringify(Store.project);
+    const saved = () => { lastWrite = text; UI.setSaveState && UI.setSaveState(Store.dirty() && Store.linked() ? 'Unsaved changes' : Store.linked() ? 'Saved' : 'Autosaved in browser'); };
+    try { writeLocal(text); saved(); }
+    catch (e) {
+      PQ.Platform.kv.run('readwrite', (s) => s.put(text, 'project')).then(() => {
+        localStorage.removeItem(LS_KEY);
+        localStorage.setItem(BIG_KEY, '1');
+        saved();
+      }).catch(() => {
+        UI.setSaveState && UI.setSaveState('Browser storage full');
+        if (!persist.warned) { persist.warned = true; UI.toast('Could not autosave: browser storage is full. Save the project to a file to keep your work.', 'warn', { ms: 10000 }); }
+      });
     }
   }, 400);
-  Store.flush = () => { try { localStorage.setItem(LS_KEY, JSON.stringify(Store.project)); } catch (e) { } };
+  Store.flush = () => { try { writeLocal(JSON.stringify(Store.project)); } catch (e) { } };
   Store.saveUI = () => { try { localStorage.setItem('floe.ui', JSON.stringify({ activeQid: Store.ui.activeQid, rightTab: Store.ui.rightTab })); } catch (e) { } };
   addEventListener('storage', (e) => {
     if (e.key !== LS_KEY || !e.newValue || e.newValue === lastWrite) return;
