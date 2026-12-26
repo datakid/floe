@@ -24,6 +24,12 @@ One codebase ships two ways:
 | Offline | Service worker + PWA install | Always offline |
 | OS integration | PWA file handlers, share target | File associations, drag & drop, single instance, macOS menu, unsaved-changes guard on close |
 
+## Unreleased
+
+- Find in results with Ctrl+F.
+- Date parts and text extraction in the column menu.
+- Fixed: Python export of CSVs with automatic encoding, Change Type locale, recovery of unreadable projects, autosave of large projects, grid paging and scrolling, editing value-list filters, folder import, delimiter preview, file removal warning, column menu position.
+
 ## What's new in 1.2
 - **New look:** a shared warm-neutral workspace, a four-tile SVG icon, an illustrated import view, scrollable transformation groups with arrow controls, empty states and responsive tabs.
 - **Keep Rows → Reverse rows** reverses the current row order. **Remove range of rows** removes a count starting at a zero-based offset; the description uses one-based row numbers. A count of zero or a start past the end leaves the input unchanged. Preview operations apply to the sample; use Full for the entire input. Row controls validate whole numbers and explain offsets.

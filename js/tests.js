@@ -819,6 +819,14 @@
     }
   });
 
+  await atest('host: previews do not evict the grid result, and find wraps', async () => {
+    const p = { settings: { previewRows: 1000, locale: 'en-US' }, params: [], queries: [{ id: 'g', name: 'G', steps: [{ id: 's', name: 'Source', kind: { type: 'Source', source: { kind: 'blank', columns: ['a', 'b'], rows: [['x', '1'], ['Needle', '2'], ['z', '3']] } } }] }] };
+    E.setProject(p);
+    const main = await PQ.Host.handle({ op: 'evaluate', qid: 'g', mode: 'preview' });
+    for (let i = 0; i < 20; i++) await PQ.Host.handle({ op: 'evaluate', qid: 'g', mode: 'preview', suggest: false, draft: { qid: 'g', insertAt: 1, kind: { type: 'KeepRows', mode: 'top', n: i + 1 } } });
+    assertEq((await PQ.Host.handle({ op: 'page', resultId: main.resultId, offset: 0, count: 3 })).rows.length, 3);
+    assertEq((await PQ.Host.handle({ op: 'find', resultId: main.resultId, text: 'needle', r: 2, c: 1, dir: 1 })).hit, { r: 1, c: 0 });
+  });
   await new Promise((r) => setTimeout(r, 50));
   const sum = document.getElementById('sum');
   sum.textContent = pass + ' passed, ' + fail + ' failed';

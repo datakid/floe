@@ -170,6 +170,7 @@
       ['New project', 'fa-file', A.newProject],
       has && ['Refresh', 'fa-arrows-rotate', A.reload, 'F5'],
       ['Refresh all outputs', 'fa-arrows-spin', UI.refreshAll],
+      has && ['Find in results', 'fa-magnifying-glass', A.find, 'Ctrl+F'],
       has && ['Run on full data', 'fa-mountain-sun', A.runFull, 'Ctrl+Shift+F'],
       has && ['Back to preview sample', 'fa-eye', () => A.setMode('preview')],
       has && ['Filter rows\u2026', 'fa-filter', sd('Filter', { mode: 'builder', builder: { join: 'and', conds: [{ col: sel()[0] || A.result.schema[0].name, op: 'eq', value: '' }] } })],

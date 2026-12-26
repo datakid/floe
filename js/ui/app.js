@@ -399,6 +399,37 @@
     Store.edit('Relink source', (p) => { const s = p.queries.find((x) => x.id === q.id).steps[0].kind.source; s.fileId = rec.id; s.fileName = rec.name; });
   }
 
+  let findBar = null;
+  App.find = function () {
+    if (!App.result) return;
+    if (findBar) { findBar.querySelector('input').select(); return; }
+    const input = h('input.input.sm', { placeholder: 'Find in results…', 'aria-label': 'Find in results' });
+    const note = h('span.muted', { 'aria-live': 'polite' });
+    const close = () => { if (findBar) findBar.remove(); findBar = null; App.grid.el.focus(); };
+    const go = async (dir) => {
+      const res = App.result, text = input.value.trim();
+      if (!res || !text) return;
+      const at = App.grid.focus || { r: 0, c: -1 };
+      note.textContent = 'Searching…';
+      try {
+        const { hit } = await UI.Engine.call('find', { resultId: res.resultId, text, r: at.r, c: at.c, dir });
+        if (App.result !== res || !findBar) return;
+        if (hit) App.grid.reveal(hit.r, hit.c);
+        note.textContent = hit ? 'Row ' + PQ.fmtInt(hit.r + 1) : App.lastRun && App.lastRun.truncated ? 'Not in this sample' : 'No match';
+      } catch (e) { note.textContent = /expired/i.test(e.message) ? 'Not available for this result' : e.message; }
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    });
+    findBar = h('div.find-bar', { role: 'search' }, input, note,
+      h('button.icon-btn', { title: 'Previous match', on: { click: () => go(-1) } }, UI.icon('fa-chevron-up')),
+      h('button.icon-btn', { title: 'Next match', on: { click: () => go(1) } }, UI.icon('fa-chevron-down')),
+      h('button.icon-btn', { title: 'Close', on: { click: close } }, UI.icon('fa-xmark')));
+    $('#grid-wrap').appendChild(findBar);
+    input.focus();
+  };
+
   const RB = [];
   function rb(icon, label, run, opts) { opts = opts || {}; const b = h('button.rb-btn', { title: opts.title || label, class: opts.danger ? 'danger' : '', on: { click: (e) => run(e) } }, UI.icon(icon), h('span', label)); b._need = opts.need; RB.push(b); return b; }
   function group(label, hue, ...btns) { return h('div.rb-group', { dataset: { label, hue } }, btns); }
@@ -869,12 +900,19 @@
     const [x, y] = anchorXY(anchor);
     UI.menu([{ header: 'Change type of ' + c.name }].concat(Object.keys(PQ.TYPES).filter((t) => t !== 'any').map((t) => ({ label: PQ.TYPES[t].label + (t === c.type ? '  ✓' : ''), icon: null, run: () => changeType([c.name], t) }))).concat(['-', { label: 'Using locale…', icon: 'fa-globe', run: () => stepDialog('ChangeType', { changes: [{ col: c.name, type: c.type === 'text' ? 'number' : c.type }], onError: 'error' }) }]), x, y);
   }
-  function changeType(cols, t) { Store.addStep({ type: 'ChangeType', changes: cols.map((col) => ({ col, type: t })), onError: 'error' }); }
+  function changeType(cols, t) {
+    const last = Store.query().steps.slice(0, Store.activeIndex() + 1).reverse().find((s) => s.kind.type === 'ChangeType' && s.kind.locale);
+    Store.addStep(Object.assign({ type: 'ChangeType', changes: cols.map((col) => ({ col, type: t })), onError: 'error' }, last ? { locale: last.kind.locale } : {}));
+  }
   function columnMenu(c, anchor) {
     const [x, y] = anchorXY(anchor);
     const sel = Store.ui.selCols.length ? Store.ui.selCols : [c.name];
     const multi = sel.length > 1;
     const isText = c.type === 'text' || c.type === 'any', isNum = c.type === 'int' || c.type === 'number';
+    const ref = PQ.Formula.quoteCol(c.name), isDate = c.type === 'date' || c.type === 'datetime';
+    const derived = (suffix) => PQ.uniqueName(c.name + ' ' + suffix, App.result.schema.map((z) => z.name));
+    const datePart = (label, fn) => ({ label, run: () => Store.addStep({ type: 'AddColumn', name: derived(label.toLowerCase()), formula: fn + '(' + ref + ')' }) });
+    const extract = (label, suffix, formula) => ({ label, run: () => stepDialog('AddColumn', { name: derived(suffix), formula }) });
     const items = [
       { node: filterPopover(c) },
       { header: 'Sort' },
@@ -891,6 +929,8 @@
       { label: 'Replace values…', icon: 'fa-right-left', run: () => stepDialog('ReplaceValues', { cols: sel, find: '', replace: '', wholeCell: !isText }) },
       { label: 'Fill', icon: 'fa-angles-down', sub: [{ label: 'Down', icon: 'fa-angles-down', run: () => Store.addStep({ type: 'FillDown', cols: sel }) }, { label: 'Up', icon: 'fa-angles-up', run: () => Store.addStep({ type: 'FillUp', cols: sel }) }] },
       { label: 'Transform text', icon: 'fa-font', sub: [['trim', 'Trim'], ['clean', 'Clean'], ['upper', 'UPPERCASE'], ['lower', 'lowercase'], ['proper', 'Capitalize Each Word']].map(([op, l]) => ({ label: l, run: () => Store.addStep({ type: 'TextTransform', op, cols: sel }) })) },
+      { label: 'Add date part', icon: 'fa-calendar-days', disabled: multi || !isDate, sub: [['Year', 'Date.Year'], ['Quarter', 'Date.Quarter'], ['Month', 'Date.Month'], ['Month name', 'Date.MonthName'], ['Week', 'Date.WeekOfYear'], ['Weekday', 'Date.DayOfWeekName'], ['Start of month', 'Date.StartOfMonth']].map(([l, fn]) => datePart(l, fn)) },
+      { label: 'Extract text', icon: 'fa-quote-right', disabled: multi || !isText, sub: [extract('Before delimiter…', 'before', 'Text.BeforeDelimiter(' + ref + ', "-")'), extract('After delimiter…', 'after', 'Text.AfterDelimiter(' + ref + ', "-")'), extract('First characters…', 'start', 'Text.Start(' + ref + ', 3)'), extract('Last characters…', 'end', 'Text.End(' + ref + ', 3)'), extract('Pattern…', 'match', 'Text.RegexExtract(' + ref + ', "[0-9]+")')] },
       isNum ? { label: 'Round…', icon: 'fa-hashtag', run: () => stepDialog('RoundNumbers', { cols: sel, digits: 2 }) } : null,
       { label: 'Split column', icon: 'fa-scissors', disabled: multi, sub: [{ label: 'By delimiter…', run: () => stepDialog('SplitColumn', { col: c.name, mode: 'each', delimiter: guessDelim(c) }) }, { label: 'By positions…', run: () => stepDialog('SplitColumn', { col: c.name, mode: 'positions', positions: '0, 3' }) }, { label: 'Into rows…', run: () => stepDialog('SplitColumn', { col: c.name, mode: 'rows', delimiter: guessDelim(c) }) }] },
       { label: 'Merge columns…', icon: 'fa-object-group', disabled: !multi, run: () => stepDialog('MergeColumns', { cols: sel, sep: ' ', name: 'Merged' }) },
@@ -1070,6 +1110,7 @@
       else if (mod && k === 's') { e.preventDefault(); UI.saveProject(e.shiftKey); }
       else if (((mod && PQ.Platform.native) || (e.altKey && !mod)) && (k === 'n' || e.code === 'KeyN') && !inField) { e.preventDefault(); newProject(); }
       else if (mod && k === 'o') { e.preventDefault(); UI.openProject(); }
+      else if (mod && !e.shiftKey && k === 'f' && App.result) { e.preventDefault(); App.find(); }
       else if (mod && e.shiftKey && k === 'f') { e.preventDefault(); App.runFull(); }
       else if (e.key === 'F5' && !mod) { e.preventDefault(); if (Store.query()) App.reload(); }
       else if (PQ.Platform.native && mod && k === 'e' && !e.shiftKey) { e.preventDefault(); if (Store.query()) exportAs('xlsx'); }

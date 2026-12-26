@@ -344,6 +344,24 @@ f.addEventListener('load', async () => {
       if (doc.querySelector('.palette-back')) throw new Error('Escape does not close the command palette');
     }
     console.log('E2E the command palette keeps focus in its box and closes with Escape');
+    const keepLocale = UI().StepForms.ChangeType({ type: 'ChangeType', locale: 'de-DE', changes: [{ col: 'quantity', type: 'number' }] }, { schema: UI().App.result.schema, changed() { } }).get();
+    if (keepLocale.locale !== 'de-DE') throw new Error('editing a Change Type step drops its locale');
+    UI().App.stepDialog('Filter', { mode: 'builder', builder: { join: 'and', conds: [{ col: 'status', op: 'in', values: ['shipped'] }] } }); await sleep(600); await settle(doc);
+    if (doc.querySelector('.modal .modal-f .btn.primary').disabled) throw new Error('a value-list filter cannot be edited');
+    doc.querySelector('.modal .close').click(); await sleep(150);
+    UI().App.stepDialog('Window', { op: 'cumsum', col: 'quantity' }); await sleep(500);
+    pageErrors.length = 0;
+    doc.querySelector('.modal input[placeholder="auto"]').dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(100);
+    if (pageErrors.length) throw new Error('typing a Window name throws: ' + pageErrors[0]);
+    doc.querySelector('.modal .close').click(); await sleep(150);
+    UI().menu([{ label: 'Parent', sub: [{ label: 'Child' }] }], 20, 20, {});
+    const menuKey = (key) => doc.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    menuKey('ArrowRight');
+    if (doc.activeElement.textContent.trim() !== 'Child') throw new Error('Right Arrow does not enter the submenu');
+    menuKey('ArrowLeft');
+    if (doc.activeElement.textContent.trim() !== 'Parent') throw new Error('Left Arrow loses menu focus');
+    UI().closeMenu();
+    console.log('E2E editing, value lists, Window names and menu keys work');
     const probe = async (width, height) => {
       frame.style.width = width + 'px'; frame.style.height = height + 'px';
       await sleep(500);

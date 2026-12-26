@@ -486,7 +486,7 @@
 
   UI.shortcutsDialog = function () {
     const mac = PQ.Platform.os === 'mac';
-    const rows = [['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'], ['Ctrl+Enter', 'Apply dialog'], ['Ctrl+Space', 'Autocomplete'], ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Ctrl+O', 'Open project'], ['Alt+N', 'New project'], ['Ctrl+Shift+F', 'Full data'], ['Ctrl+V', 'Paste a table as a new query'], ['Ctrl+K', 'Command palette'], ['Esc', 'Cancel query'], ['Delete', 'Remove columns'], ['Ctrl+click / Shift+click', 'Multi-select'], ['Ctrl+C', 'Copy cell'], ['Alt+↑ / Alt+↓', 'Previous / next step'], ['F2', 'Rename query']];
+    const rows = [['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'], ['Ctrl+Enter', 'Apply dialog'], ['Ctrl+Space', 'Autocomplete'], ['Ctrl+F', 'Find in results'], ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Ctrl+O', 'Open project'], ['Alt+N', 'New project'], ['Ctrl+Shift+F', 'Full data'], ['Ctrl+V', 'Paste a table as a new query'], ['Ctrl+K', 'Command palette'], ['Esc', 'Cancel query'], ['Delete', 'Remove columns'], ['Ctrl+click / Shift+click', 'Multi-select'], ['Ctrl+C', 'Copy cell'], ['Alt+↑ / Alt+↓', 'Previous / next step'], ['F2', 'Rename query']];
     const key = (x) => (mac ? { Ctrl: '⌘', Shift: '⇧', Alt: '⌥', Enter: '↩' }[x] || x : x);
     UI.modal({ title: 'Keyboard shortcuts', icon: 'fa-keyboard', body: h('table.shortcuts', rows.map((r) => h('tr', h('td', r[0].split(' / ').map((k, i) => [i ? ' / ' : '', k.split('+').map((x, j) => [j && !mac ? '+' : '', h('kbd', key(x))])])), h('td', r[1])))) });
   };

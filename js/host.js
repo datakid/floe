@@ -177,6 +177,19 @@
     return { schema: r.table.schema(), resultId: keep(r.table, true), n: r.table.n };
   };
 
+  H.find = function (m) {
+    const t = need(m.resultId), q = String(m.text || '').toLowerCase(), w = t.cols.length, total = t.n * w;
+    if (!q || !total) return { hit: null };
+    const step = m.dir < 0 ? -1 : 1;
+    let i = m.r * w + m.c;
+    for (let k = 0; k < total; k++) {
+      i = (i + step + total) % total;
+      const c = i % w, r = (i - c) / w, v = t.data[c][r];
+      if (v === null || v === undefined || PQ.isErr(v)) continue;
+      if (String(PQ.fmtValue(v, t.cols[c].type)).toLowerCase().includes(q)) return { hit: { r, c } };
+    }
+    return { hit: null };
+  };
   H.page = (m) => ({ rows: E.page(need(m.resultId), m.offset, m.count) });
   H.profile = (m) => ({ profile: E.profile(need(m.resultId), m.col) });
   H.distinct = (m) => { const all = E.distinctAll(need(m.resultId), m.col); return { values: all.slice(0, 1000), capped: all.length > 1000 }; };
