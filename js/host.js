@@ -112,7 +112,7 @@
     if (!m.buf && !m.blob) throw new Error('No file data for ' + m.name);
     const rec = await PQ.addFile(m.name, m.buf || null, extra);
     if (extra.id) E.clearCache();
-    return { file: { id: rec.id, name: rec.name, size: rec.size, mtime: rec.mtime, folder: rec.folder, kind: PQ.IO.fileKind(rec.name) } };
+    return { persisted: !PQ.unsavedFiles.has(rec.id), file: { id: rec.id, name: rec.name, size: rec.size, mtime: rec.mtime, folder: rec.folder, kind: PQ.IO.fileKind(rec.name) } };
   };
   H.updateFile = async function (m) {
     const rec = PQ.Files.get(m.id);

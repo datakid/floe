@@ -1,4 +1,4 @@
-const VERSION = 'floe-1.3.0-rc.1';
+const VERSION = 'floe-1.3.0-rc.2';
 const SHARE_CACHE = 'floe-share';
 const CORE = [
   './',
@@ -76,6 +76,7 @@ async function receiveShare(req) {
 }
 
 const longLived = (url) => /\/(vendor|fonts|images)\//.test(url.pathname);
+const pinned = (url) => /\/(vendor|fonts)\//.test(url.pathname);
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
@@ -86,13 +87,14 @@ self.addEventListener('fetch', (e) => {
   if (longLived(url)) {
     e.respondWith(caches.open(VERSION).then(async (c) => {
       const hit = await c.match(req);
+      if (hit && pinned(url)) return hit;
       const net = fetch(req).then((r) => { if (r.ok) c.put(req, r.clone()); return r; }).catch(() => hit);
       return hit || net;
     }));
     return;
   }
   e.respondWith(fetch(req).then((r) => {
-    if (r.ok && r.type === 'basic') { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
+    if (r.ok && r.type === 'basic') { const copy = r.clone(); e.waitUntil(caches.open(VERSION).then((c) => c.put(req.mode === 'navigate' ? url.origin + url.pathname : req, copy)).catch(() => {})); }
     return r;
   }).catch(async () => {
     const c = await caches.open(VERSION);

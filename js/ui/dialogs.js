@@ -403,7 +403,7 @@
     const s = Store.project.settings;
     const rows = W.select([[200, '200 rows'], [1000, '1,000 rows (default)'], [5000, '5,000 rows'], [10000, '10,000 rows']], s.previewRows);
     const loc = W.select(Object.keys(PQ.LOCALES).map((k) => [k, PQ.LOCALES[k].label]), s.locale);
-    const theme = W.select([['light', 'Light'], ['dark', 'Dark'], ['system', 'System']], localStorage.getItem('floe.theme') || 'system');
+    const theme = W.select([['light', 'Light'], ['dark', 'Dark'], ['system', 'System']], (() => { try { return localStorage.getItem('floe.theme'); } catch (e) { return UI.App.theme; } })() || 'system');
     const N = UI.NativeEngine;
     const native = h('input', { type: 'checkbox', checked: N.ready && !N.disabled, disabled: !N.ready });
     const store = h('div.help', 'Checking storage…');
@@ -422,7 +422,9 @@
       okLabel: 'Save',
       onOk: () => {
         if (N.ready && N.disabled === native.checked) { N.setEnabled(native.checked); UI.App.refresh(); }
-        localStorage.setItem('floe.theme', theme.value); UI.App.applyTheme();
+        UI.App.theme = theme.value;
+        try { localStorage.setItem('floe.theme', theme.value); } catch (e) { }
+        UI.App.applyTheme();
         Store.edit('Change settings', (p) => { p.settings.previewRows = +rows.value; p.settings.locale = loc.value; });
       },
     });

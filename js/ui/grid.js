@@ -1,6 +1,13 @@
 (function () {
   const PQ = self.PQ, UI = PQ.UI, h = UI.h;
-  const PAGE = 200, RN_W = 56;
+  const PAGE = 200, RN_W = 56, MAX_PAGES = 60, PAD_ROWS = 12, PAD_COLS = 2;
+  function box(cls, width, text) {
+    const el = document.createElement('div');
+    el.className = cls;
+    if (width !== null) el.style.width = width + 'px';
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
 
   class Grid {
     constructor(el, opts) {
@@ -15,7 +22,7 @@
       el.appendChild(this.inner);
       el.tabIndex = 0;
       let raf = 0;
-      el.addEventListener('scroll', () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; this.paint(); }); }, { passive: true });
+      el.addEventListener('scroll', () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; this.scrolled(); }); }, { passive: true });
       el.addEventListener('keydown', (e) => this.keys(e));
       new ResizeObserver(() => this.paint()).observe(el);
       this.body.addEventListener('mousedown', (e) => {
@@ -110,20 +117,29 @@
     }
     value(r, c) {
       const p = this.pages.get(Math.floor(r / PAGE));
-      return p ? p[r % PAGE][c] : undefined;
+      const row = p && p[r % PAGE];
+      return row ? row[c] : undefined;
     }
     async fetchPage(pi) {
-      if (this.pages.has(pi) || this.loading.has(pi) || !this.result) return;
+      if (this.loading.has(pi) || !this.result) return;
+      if (this.pages.has(pi)) {
+        const rows = this.pages.get(pi);
+        this.pages.delete(pi); this.pages.set(pi, rows);
+        return;
+      }
       const res = this.result;
       this.loading.add(pi);
       try {
         const { rows } = await UI.Engine.call('page', { resultId: res.resultId, offset: pi * PAGE, count: PAGE });
         if (this.result !== res) return;
         this.pages.set(pi, rows);
-        if (this.pages.size > 60) { const k = this.pages.keys().next().value; if (k !== 0) this.pages.delete(k); }
+        for (const k of this.pages.keys()) {
+          if (this.pages.size <= MAX_PAGES) break;
+          if (k !== 0 && k !== pi) this.pages.delete(k);
+        }
         this.paint(true);
       } catch (e) { if (this.result === res && /expired/i.test(e.message) && this.opts.onExpired) this.opts.onExpired(); }
-      finally { this.loading.delete(pi); }
+      finally { if (this.result === res) this.loading.delete(pi); }
     }
     metrics() {
       const headH = this.head.offsetHeight, vh = this.el.clientHeight;
@@ -144,9 +160,17 @@
       else if (x + w > this.el.scrollLeft + this.el.clientWidth) this.el.scrollLeft = x + w - this.el.clientWidth;
       this.paint();
     }
+    scrolled() {
+      const w = this.win, r = this.result;
+      if (!r || !w || w.k !== 1) { this.paint(); return; }
+      const top = Math.max(0, this.el.scrollTop - w.headH), left = this.el.scrollLeft;
+      const rowsFit = Math.floor(top / this.rowH) >= w.r0 && Math.min(r.n, Math.ceil((top + this.el.clientHeight) / this.rowH)) <= w.r1;
+      const colsFit = left >= w.x0 && Math.min(w.tw, left + this.el.clientWidth) <= w.x1;
+      if (!rowsFit || !colsFit) this.paint();
+    }
     paint() {
       const r = this.result;
-      if (!r) { UI.clear(this.body); return; }
+      if (!r) { this.win = null; this.body.replaceChildren(); return; }
       const total = r.n;
       const tw = this.totalWidth();
       const m = this.metrics();
@@ -154,32 +178,39 @@
       this.body.style.width = tw + 'px';
       this.inner.style.width = tw + 'px';
       const top = Math.max(0, m.top - m.headH), vh = m.vh, shift = this.el.scrollTop - m.top;
-      let r0 = Math.max(0, Math.floor(top / this.rowH) - 5);
+      let r0 = Math.max(0, Math.floor(top / this.rowH) - PAD_ROWS);
       r0 -= r0 % 2;
-      const r1 = Math.min(total, Math.ceil((top + vh) / this.rowH) + 5);
+      const r1 = Math.min(total, Math.ceil((top + vh) / this.rowH) + PAD_ROWS);
       const left = this.el.scrollLeft, vw = this.el.clientWidth;
       const xs = []; let x = RN_W;
       r.schema.forEach((c) => { const w = this.width(c.name, c.type); xs.push([x, w]); x += w; });
       let c0 = 0; while (c0 < xs.length && xs[c0][0] + xs[c0][1] < left) c0++;
       let c1 = c0; while (c1 < xs.length && xs[c1][0] < left + vw) c1++;
+      c0 = Math.max(0, c0 - PAD_COLS); c1 = Math.min(xs.length, c1 + PAD_COLS);
+      this.win = { r0, r1, k: m.k, headH: m.headH, tw, x0: c0 > 0 ? xs[c0][0] : 0, x1: c1 < xs.length ? xs[c1][0] : tw };
       for (let p = Math.floor(r0 / PAGE); p <= Math.floor(Math.max(r0, r1 - 1) / PAGE); p++) this.fetchPage(p);
       const frag = document.createDocumentFragment();
       for (let row = r0; row < r1; row++) {
-        const rowEl = h('div.g-row', { style: { top: row * this.rowH + shift + 'px', width: tw + 'px' } });
-        rowEl.appendChild(h('div.g-rownum', String(row + 1)));
-        if (c0 > 0) rowEl.appendChild(h('div', { style: { width: xs[c0][0] - RN_W + 'px', flex: 'none' } }));
+        const rowEl = box('g-row', tw);
+        rowEl.style.top = row * this.rowH + shift + 'px';
+        rowEl.appendChild(box('g-rownum', null, String(row + 1)));
+        if (c0 > 0) rowEl.appendChild(box('g-gap', xs[c0][0] - RN_W));
         const page = this.pages.get(Math.floor(row / PAGE));
+        const cells = page && page[row % PAGE];
         for (let c = c0; c < c1; c++) {
           const col = r.schema[c];
           let text, cls = '', title;
-          if (!page) { text = '···'; cls = 'loading'; }
-          else { const ct = UI.cellText(page[row % PAGE][c], col.type); text = ct.text; cls = ct.cls; title = ct.title; }
-          const td = h('div.g-td', { style: { width: xs[c][1] + 'px' }, class: cls + (this.sel.has(col.name) ? ' sel' : '') + (this.focus && this.focus.r === row && this.focus.c === c ? ' focus' : ''), title: title || (text && text.length > 18 ? text : null), dataset: { r: row, c } }, text);
+          if (!cells) { text = '···'; cls = 'loading'; }
+          else { const ct = UI.cellText(cells[c], col.type); text = ct.text; cls = ct.cls; title = ct.title; }
+          const td = box('g-td ' + cls + (this.sel.has(col.name) ? ' sel' : '') + (this.focus && this.focus.r === row && this.focus.c === c ? ' focus' : ''), xs[c][1], text);
+          td.dataset.r = row; td.dataset.c = c;
+          const tip = title || (text && text.length > 18 ? text : null);
+          if (tip) td.dataset.tip = tip;
           rowEl.appendChild(td);
         }
         frag.appendChild(rowEl);
       }
-      UI.clear(this.body).appendChild(frag);
+      this.body.replaceChildren(frag);
     }
     keys(e) {
       if (!this.result || !this.focus) return;

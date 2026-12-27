@@ -83,9 +83,11 @@
     UI.tip(b, PQ.Platform.native ? '' : off ? 'You are offline. Everything still works; data is processed on this device.' : 'Runs in your browser. Data stays on this device.');
   }
   App.applyTheme = function () {
-    const t = localStorage.getItem('floe.theme') || 'system';
+    let t = App.theme || 'system';
+    try { t = localStorage.getItem('floe.theme') || t; } catch (e) { }
     const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    UI.$$('meta[name="theme-color"]').forEach((m) => { m.content = dark ? '#1d1b18' : '#f3f0ea'; });
   };
   UI.setSaveState = (t) => {
     const el = $('#save-state');
@@ -114,7 +116,7 @@
     if (UI.anyModal() && !/^(edit|view|help)\./.test(id)) return;
     (map[id] || (() => console.warn('unhandled menu', id)))();
   }
-  function toggleTheme() { const cur = document.documentElement.dataset.theme; localStorage.setItem('floe.theme', cur === 'dark' ? 'light' : 'dark'); App.applyTheme(); }
+  function toggleTheme() { const cur = document.documentElement.dataset.theme; App.theme = cur === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('floe.theme', App.theme); } catch (e) { } App.applyTheme(); }
   async function newProject() {
     if (Store.linked() && Store.dirty()) { if (!(await UI.guardUnsaved('new'))) return; }
     else if (Store.project.queries.length && !(await UI.confirm('New project?', 'The current project stays in undo history (' + PQ.Platform.kbd('Ctrl+Z') + ').', 'Create'))) return;
@@ -147,7 +149,8 @@
 
   App.reloadFiles = async function () { const r = await UI.Engine.call('listFiles'); App.files = r.files; renderFiles(); };
   App.folders = () => [...new Set(App.files.filter((f) => f.folder).map((f) => f.folder))].sort();
-  const MAX_FILE = PQ.Platform.native ? 500 * 1048576 : 250 * 1048576;
+  const MAX_FILE = PQ.Platform.maxFile;
+  const oversized = new Set();
   const MAX_LAZY = 4096 * 1048576;
   App.addFiles = async function (fileList, folder) {
     const added = [];
@@ -164,6 +167,7 @@
           const r = await UI.Engine.call('addFile', { name: file.name, buf, blob, folder: folder || file.folder || '', path: file.path || null, mtime: file.mtime || file.lastModified || null }, null, buf ? [buf] : []);
           if (file.handle) PQ.Platform.fileHandles.set(r.file.id, file.handle);
           added.push(r.file);
+          if (r.persisted === false) UI.toast(file.name + ' is open, but browser storage is full or blocked. It will not survive a reload.', 'warn', { ms: 10000 });
         } catch (e) { UI.toast(file.name + ': ' + (e.message || e), 'err'); }
       }
     } finally { if (list.length > 3) App.busy(null); }
@@ -189,6 +193,10 @@
             upd = await P.readIfChanged(hnd, f, ask);
           }
           if (!upd) continue;
+          if (!upd.buf && !upd.blob) {
+            if (!oversized.has(f.id)) { oversized.add(f.id); UI.toast(f.name + ' is now too large to reload; using the last copy.', 'warn', { ms: 8000 }); }
+            continue;
+          }
           const saved = await UI.Engine.call('updateFile', { id: f.id, buf: upd.buf || null, blob: upd.blob || null, mtime: upd.mtime }, null, upd.buf ? [upd.buf] : []);
           if (saved && saved.persisted === false && !App.persistWarned) { App.persistWarned = true; UI.toast('The updated copy of ' + f.name + ' could not be saved and will not survive a reload.', 'warn', { ms: 10000 }); }
           n++;
@@ -339,7 +347,7 @@
     } catch (e) {
       if (my !== App.evalSeq) return;
       if (e.cancelled) { UI.toast('Cancelled', 'warn'); if (Store.ui.mode === 'full') { Store.ui.mode = 'preview'; renderRibbonState(); } }
-      else showGridMessage(h('div.error-card', h('h3', UI.icon('fa-bomb'), 'Query failed, engine restarted'), h('p', e.message), h('div.fixes', h('button.btn.sm', { on: { click: () => App.refresh() } }, 'Retry'))));
+      else showGridMessage(h('div.error-card', h('h3', UI.icon('fa-bomb'), 'Query failed'), h('p', e.message), h('div.fixes', h('button.btn.sm', { on: { click: () => App.refresh() } }, 'Retry'))));
     } finally {
       clearTimeout(t);
       if (my === App.evalSeq) App.busy(null);
@@ -440,6 +448,7 @@
     const edges = () => {
       prev.disabled = r.scrollLeft <= 1;
       next.disabled = r.scrollLeft + r.clientWidth >= r.scrollWidth - 1;
+      r.dataset.more = String(!next.disabled);
     };
     for (const b of [prev, next]) b.onclick = () => r.scrollBy({ left: (b === prev ? -1 : 1) * r.clientWidth * .8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     r.addEventListener('scroll', edges, { passive: true });
@@ -852,8 +861,9 @@
     const lr = UI.Engine.lastRun;
     const dot = chip.querySelector('.engine-dot'), name = chip.querySelector('.engine-name'), meta = chip.querySelector('.engine-meta');
     const busy = state === 'busy', dead = state === 'starting' || state === 'restarting';
-    dot.className = 'engine-dot' + (busy ? ' busy' : dead ? ' dead' : lr && lr.failed ? ' err' : '');
-    if (dead) { name.textContent = state === 'starting' ? 'Starting' : 'Restarting'; meta.textContent = ''; }
+    dot.className = 'engine-dot' + (busy ? ' busy' : dead ? ' dead' : state === 'failed' || (lr && lr.failed) ? ' err' : '');
+    if (state === 'failed') { name.textContent = 'Unavailable'; meta.textContent = 'Reload to retry'; }
+    else if (dead) { name.textContent = state === 'starting' ? 'Starting' : 'Restarting'; meta.textContent = ''; }
     else if (busy) { name.textContent = lr ? engineLabel(lr.engine) : 'Working'; meta.textContent = 'Working…'; }
     else if (lr) { name.textContent = engineLabel(lr.engine) + (lr.fellBack ? ' ↺' : ''); meta.textContent = (lr.failed ? 'Error' : UI.fmtMs(lr.ms)) + ' · ' + runData(lr); }
     else { name.textContent = UI.NativeEngine.available() ? 'Polars' : 'Built-in'; meta.textContent = 'Ready'; }

@@ -24,6 +24,20 @@ One codebase ships two ways:
 | Offline | Service worker + PWA install | Always offline |
 | OS integration | PWA file handlers, share target | File associations, drag & drop, single instance, macOS menu, unsaved-changes guard on close |
 
+## About this copy
+
+The web app from [datakid/floe](https://github.com/datakid/floe) at `5ce057b`, with the hardening and visual changes below. `desktop/`, `.github/`, most of `docs/`, the README screenshots and all of `scripts/` except `build-web.mjs` were not copied, so the desktop, CLI and release sections describe the upstream repository. The site runs from the repository root without a build and has not been published from here.
+
+## Unreleased
+
+- Closing an idle tab no longer overwrites newer work saved by another tab; only pending edits are written.
+- Aborted browser storage writes now fail instead of waiting forever, and a file that could not be stored shows a warning.
+- Queries sent while the engine restarts wait for their files. An engine that cannot load reports it once instead of restarting endlessly.
+- The grid keeps at most 60 pages in memory and redraws only when scrolling leaves the drawn area.
+- Files over the size limit are rejected before they are read into memory.
+- Pinned vendor files and fonts are served from the offline cache without being fetched again.
+- Stronger text contrast, one accent for primary actions and the active step, larger touch targets, and at most four notifications at a time.
+
 ## What's new in 1.3
 
 - Find in results with Ctrl+F.

@@ -102,3 +102,33 @@ button.save-state:not(.dirty)::before{background:var(--ok)}
 @media(min-width:761px){.rb-btn{font-size:12px}}
 @media(pointer:coarse){.menu .mi{padding:10px 12px;font-size:14px}}
 @media(max-width:760px){.find-bar{left:8px;right:8px}.find-bar .input{flex:1;width:auto}}
+.g-gap{flex:none}
+.g-row{contain:layout style}
+.quality-txt,.engine-chip .engine-meta,.live-preview .lp-h,.field .help,.modal-f .left,.dep-node .d,.palette-hint,.palette-i .kbd,.nav-item .meta{color:var(--muted)}
+.g-rownum{color:var(--muted);font-variant-numeric:tabular-nums}
+.g-head{box-shadow:0 4px 10px -8px #4828073d}
+.g-row:hover .g-rownum{color:var(--text);font-weight:600}
+.g-td.focus{border-radius:4px;box-shadow:inset 0 0 0 4px var(--accent-2)}
+#grid:focus-visible{outline:none}
+.quality{height:3px}
+.quality .qv{background:var(--ok);opacity:.7}
+#preview-banner{padding:7px 14px;gap:10px}
+#step-summary{border:1px solid transparent;transition:border-color .15s}
+#formula-bar:hover #step-summary:has(b){border-color:var(--border)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.btn.primary:hover:not(:disabled){background:var(--accent-ink);border-color:var(--accent-ink);opacity:1}
+.btn:active:not(:disabled),.pill-btn:active,.icon-btn:active:not(:disabled),.rb-btn:active:not(:disabled){transform:translateY(1px)}
+.step.active{background:var(--accent-2)}
+.step.active .s-ico{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.step.error.active{background:var(--err-bg)}
+.step.error.active .s-ico{background:var(--err);border-color:var(--err);color:var(--panel)}
+.q-item,.step{min-height:36px}
+.f-item{min-height:32px}
+.modal{box-shadow:0 32px 80px -24px #28180866,0 4px 14px -6px #28180833}
+.modal-h{padding-top:18px}
+.modal-f{background:var(--panel-2)}
+.toast{border-radius:14px;padding-block:10px;line-height:1.4}
+.toast .t-body{min-width:0;overflow-wrap:anywhere}
+#status-bar{min-height:24px;gap:10px}
+@media(max-width:760px){.toast{padding:7px 8px 7px 13px}#toasts{gap:6px}.modal-f .btn{min-height:40px}}
+@media(max-width:760px) and (pointer:coarse){.scroll-tools{display:none}#ribbon[data-more=true]{-webkit-mask-image:linear-gradient(to right,#000 90%,transparent);mask-image:linear-gradient(to right,#000 90%,transparent)}#ribbon[data-more=false]{-webkit-mask-image:none;mask-image:none}.rb-btn{min-height:46px}.g-th .th-menu{min-width:34px;min-height:30px}.q-item,.step{min-height:44px}.f-item{min-height:42px}}

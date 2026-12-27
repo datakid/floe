@@ -432,8 +432,12 @@
       this._db = new Promise((res, rej) => {
         const r = indexedDB.open('pqx-files', 1);
         r.onupgradeneeded = () => r.result.createObjectStore('files', { keyPath: 'id' });
-        r.onsuccess = () => res(r.result);
-        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          r.result.onclose = () => { this._db = null; };
+          r.result.onversionchange = () => { r.result.close(); this._db = null; };
+          res(r.result);
+        };
+        r.onerror = () => { this._db = null; rej(r.error); };
       });
       return this._db;
     },
@@ -444,6 +448,7 @@
         const out = fn(st);
         t.oncomplete = () => res(out && out.result !== undefined ? out.result : undefined);
         t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error || new Error('Browser storage write was aborted'));
       });
     },
     put(rec) { return this.tx('readwrite', (s) => s.put(rec)); },
@@ -454,12 +459,13 @@
   PQ.IDB = IDB;
 
   PQ.Files = new Map();
+  PQ.unsavedFiles = new Set();
   PQ.isLazyFile = (name) => /\.(parquet|pq)$/i.test(String(name || ''));
   PQ.addFile = async function (name, buf, extra) {
     const blob = extra && extra.blob;
     const rec = Object.assign({ id: PQ.uid('file'), name, size: buf ? buf.byteLength : blob ? blob.size : 0, mtime: Date.now(), buf: buf || null }, extra || {});
     PQ.Files.set(rec.id, rec);
-    const store = IDB.put(rec).catch((e) => console.warn('IndexedDB unavailable, file kept in memory only', e));
+    const store = IDB.put(rec).then(() => { PQ.unsavedFiles.delete(rec.id); }, (e) => { PQ.unsavedFiles.add(rec.id); console.warn('IndexedDB unavailable, file kept in memory only', e); });
     if (!rec.blob) await store;
     return rec;
   };

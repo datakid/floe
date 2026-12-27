@@ -107,6 +107,34 @@ f.addEventListener('load', async () => {
     await sleep(600);
     if (JSON.stringify(names()) !== JSON.stringify(before)) throw new Error('undo after reorder failed');
     await sleep(800);
+    {
+      const key = 'floe.project.v1', mine = w.localStorage.getItem(key);
+      w.localStorage.setItem(key, 'written by another tab');
+      UI().Store.flush();
+      const kept = w.localStorage.getItem(key);
+      w.localStorage.setItem(key, mine);
+      if (kept !== 'written by another tab') throw new Error('an idle tab overwrote newer work on close');
+      UI().Store.edit('flush check', (p) => { p.name = 'Flush check'; });
+      UI().Store.flush();
+      if (JSON.parse(w.localStorage.getItem(key)).name !== 'Flush check') throw new Error('a pending edit was not written on close');
+      UI().Store.undoOne();
+      await sleep(700);
+      console.log('E2E closing a tab writes pending edits only');
+      const G = new (UI().Grid)(doc.createElement('div'), {});
+      G.paint = () => { };
+      G.result = { resultId: 'stub', n: 20000, schema: [] };
+      G.pages.set(0, []);
+      const realCall = UI().Engine.call;
+      UI().Engine.call = async () => ({ rows: [] });
+      try { for (let i = 1; i <= 80; i++) await G.fetchPage(i); } finally { UI().Engine.call = realCall; }
+      if (G.pages.size !== 60 || !G.pages.has(0) || !G.pages.has(80) || G.pages.has(1)) throw new Error('the grid page cache is not bounded: ' + G.pages.size);
+      console.log('E2E grid page cache stays at 60 pages');
+      UI().Engine.cancel();
+      const again = await UI().Engine.call('evaluate', { qid: UI().Store.ui.activeQid, mode: 'preview' });
+      if (!again.resultId) throw new Error('a query sent right after a restart ran before its files were loaded');
+      await UI().App.refresh();
+      console.log('E2E a query sent right after a restart waits for its files');
+    }
     const inject = (src) => new Promise((res, rej) => { const el = w.document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error(src + ' failed to load')); w.document.head.appendChild(el); });
     const saved = { native: UI().NativeEngine, worker: UI().Engine.callWorker, files: UI().App.files, project: UI().Engine.lastProject };
     const stubCalls = [];

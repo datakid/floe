@@ -63,10 +63,14 @@
   UI.toast = function (text, kind, opts) {
     opts = opts || {};
     const box = UI.$('#toasts');
+    const key = (kind || '') + '|' + text;
+    [...box.children].filter((t) => t._key === key).forEach((t) => t.remove());
+    while (box.children.length > 3) (box.querySelector('.toast:not(.err)') || box.firstElementChild).remove();
     const el = h('div.toast' + (kind ? '.' + kind : ''), { role: 'status' },
       UI.icon(kind === 'err' ? 'fa-circle-exclamation' : kind === 'ok' ? 'fa-circle-check' : kind === 'warn' ? 'fa-triangle-exclamation' : 'fa-circle-info'),
       h('div.t-body', h('div', text), opts.actions ? h('div.t-act', opts.actions.map((a) => h('button.btn.sm', { on: { click: () => { a.run(); el.remove(); } } }, a.label))) : null),
       h('button.icon-btn', { 'aria-label': 'Dismiss', on: { click: () => el.remove() } }, UI.icon('fa-xmark')));
+    el._key = key;
     box.appendChild(el);
     setTimeout(() => el.remove(), opts.ms || (kind === 'err' ? 9000 : 4000));
   };
@@ -241,15 +245,26 @@ if (toggled) return h('div.menu');
     return r;
   }
   Engine.start = function () {
-    Engine.state = 'starting'; notify();
     const w = new Worker('js/worker.js');
+    let up = false, bootTimer = null;
     Engine.worker = w;
-    Engine.ready = new Promise((res, rej) => {
-      const t = setTimeout(() => rej(new Error('Engine did not start')), 30000);
-      w.addEventListener('message', function once(ev) { if (ev.data && ev.data.type === 'ready') { clearTimeout(t); w.removeEventListener('message', once); res(); } });
-    });
+    Engine.failed = null;
+    const fail = (message) => {
+      clearTimeout(bootTimer);
+      if (Engine.worker !== w) return;
+      const error = new Error(message);
+      Engine.failed = error;
+      w.terminate();
+      const pend = [...Engine.pending.values()];
+      Engine.pending.clear();
+      Engine.state = 'failed'; notify();
+      pend.forEach((p) => p.reject(error));
+    };
+    bootTimer = setTimeout(() => fail('Engine did not start'), 30000);
     w.onmessage = (ev) => {
-      const m = ev.data; if (!m || !m.id) return;
+      const m = ev.data;
+      if (m && m.type === 'ready') { up = true; clearTimeout(bootTimer); return; }
+      if (!m || !m.id) return;
       const p = Engine.pending.get(m.id); if (!p) return;
       if (m.type === 'progress') { p.onProgress && p.onProgress(m.payload); return; }
       Engine.pending.delete(m.id);
@@ -258,23 +273,33 @@ if (toggled) return h('div.menu');
     };
     w.onerror = (ev) => {
       ev.preventDefault && ev.preventDefault();
+      if (Engine.worker !== w) return;
       console.error('Engine crashed', ev.message);
+      if (!up) { fail('The engine could not be loaded' + (ev.message ? ': ' + ev.message : '')); return; }
       crash('Engine crashed: ' + (ev.message || 'unknown error'));
     };
-    return Engine.booted = Engine.ready.then(async () => {
-      await Engine.call('init');
-      if (Engine.lastProject) await Engine.call('setProject', { project: Engine.lastProject });
-      Engine.state = 'idle'; notify();
+    const boot = [Engine.callWorker('init')];
+    if (Engine.lastProject) boot.push(Engine.callWorker('setProject', { project: Engine.lastProject }));
+    Engine.state = 'starting'; notify();
+    Engine.stopBoot = () => clearTimeout(bootTimer);
+    return Engine.booted = Promise.all(boot).then(() => {
+      if (Engine.worker !== w) return Engine.booted;
+      if (!Engine.pending.size) { Engine.state = 'idle'; notify(); }
+    }, (e) => {
+      if (Engine.worker !== w) return Engine.booted;
+      throw e;
     });
   };
   function crash(msg) {
     const pend = [...Engine.pending.values()];
     Engine.pending.clear();
+    if (Engine.stopBoot) Engine.stopBoot();
     try { Engine.worker.terminate(); } catch (e) { }
     Engine.restarts++;
     Engine.state = 'restarting'; notify();
+    const next = Engine.start();
     pend.forEach((p) => { const e = new Error(msg); e.cancelled = /cancel/i.test(msg); p.reject(e); });
-    return Engine.start();
+    return next;
   }
   Engine.cancel = () => { if (UI.NativeEngine) UI.NativeEngine.cancel(); return crash('Cancelled by user'); };
   Engine.call = function (op, msg, onProgress, transfer) {
@@ -300,11 +325,17 @@ if (toggled) return h('div.menu');
     return Engine.callWorker(op, msg, onProgress, transfer).then((r) => noteRun(msg, r, 'built-in', fellBack), (e) => { if (!msg.draft) Engine.lastRun = Object.assign({}, Engine.lastRun || {}, { failed: true, error: e.message, engine: 'built-in' }); throw e; });
   };
   Engine.callWorker = function (op, msg, onProgress, transfer) {
+    if (Engine.failed) return Promise.reject(Engine.failed);
     const id = ++Engine.seq;
     Engine.state = 'busy'; notify();
     return new Promise((resolve, reject) => {
       Engine.pending.set(id, { resolve, reject, onProgress, op });
-      Engine.worker.postMessage(Object.assign({ id, op }, msg || {}), transfer || []);
+      try { Engine.worker.postMessage(Object.assign({ id, op }, msg || {}), transfer || []); }
+      catch (e) {
+        Engine.pending.delete(id);
+        if (!Engine.pending.size) { Engine.state = 'idle'; notify(); }
+        reject(e);
+      }
     });
   };
   Engine.setProject = function (project) {
@@ -358,23 +389,34 @@ if (toggled) return h('div.menu');
     try { savedHash = localStorage.getItem('floe.savedHash'); } catch (e) { }
     if (Store.linked() && savedHash && savedHash !== String(PQ.hash(JSON.stringify(Store.project)))) Store.savedSnapshot = Store.newProject();
   };
-  let lastWrite = null;
-  const persist = PQ.debounce(() => {
-    const text = JSON.stringify(Store.project);
-    const saved = () => { lastWrite = text; UI.setSaveState && UI.setSaveState(Store.dirty() && Store.linked() ? 'Unsaved changes' : Store.linked() ? 'Saved' : 'Autosaved in browser'); };
+  let lastWrite = null, unwritten = false, editSeq = 0;
+  const writeSoon = PQ.debounce(() => {
+    if (!unwritten) return;
+    const text = JSON.stringify(Store.project), seq = editSeq;
+    const saved = () => { lastWrite = text; unwritten = false; UI.setSaveState && UI.setSaveState(Store.dirty() && Store.linked() ? 'Unsaved changes' : Store.linked() ? 'Saved' : 'Autosaved in browser'); };
     try { writeLocal(text); saved(); }
     catch (e) {
       PQ.Platform.kv.run('readwrite', (s) => s.put(text, 'project')).then(() => {
+        if (seq !== editSeq) return;
         localStorage.removeItem(LS_KEY);
         localStorage.setItem(BIG_KEY, '1');
         saved();
       }).catch(() => {
+        if (seq !== editSeq) return;
         UI.setSaveState && UI.setSaveState('Browser storage full');
         if (!persist.warned) { persist.warned = true; UI.toast('Could not autosave: browser storage is full. Save the project to a file to keep your work.', 'warn', { ms: 10000 }); }
       });
     }
   }, 400);
-  Store.flush = () => { try { writeLocal(JSON.stringify(Store.project)); } catch (e) { } };
+  const persist = () => { unwritten = true; editSeq++; writeSoon(); };
+  Store.flush = () => {
+    if (!unwritten) return;
+    try {
+      const text = JSON.stringify(Store.project);
+      writeLocal(text);
+      lastWrite = text; unwritten = false; editSeq++;
+    } catch (e) { }
+  };
   Store.saveUI = () => { try { localStorage.setItem('floe.ui', JSON.stringify({ activeQid: Store.ui.activeQid, rightTab: Store.ui.rightTab })); } catch (e) { } };
   addEventListener('storage', (e) => {
     if (e.key !== LS_KEY || !e.newValue || e.newValue === lastWrite) return;

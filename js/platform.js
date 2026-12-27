@@ -35,6 +35,7 @@
   P.isProject = (name) => /\.(floe|pqproj)$/i.test(String(name || ''));
   const aborted = (e) => !!e && e.name === 'AbortError';
   const NATIVE_MAX = 500 * 1048576;
+  P.maxFile = native ? NATIVE_MAX : 250 * 1048576;
 
   const kv = {
     p: null,
@@ -42,8 +43,12 @@
       if (!this.p) this.p = new Promise((res, rej) => {
         const r = indexedDB.open('floe-web', 1);
         r.onupgradeneeded = () => r.result.createObjectStore('kv');
-        r.onsuccess = () => res(r.result);
-        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          r.result.onclose = () => { this.p = null; };
+          r.result.onversionchange = () => { r.result.close(); this.p = null; };
+          res(r.result);
+        };
+        r.onerror = () => { this.p = null; rej(r.error); };
       });
       return this.p;
     },
@@ -54,6 +59,7 @@
         const req = fn(t.objectStore('kv'));
         t.oncomplete = () => res(req ? req.result : undefined);
         t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error || new Error('Browser storage write was aborted'));
       });
     },
     get(k) { return this.run('readonly', (s) => s.get(k)).catch(() => undefined); },
@@ -83,7 +89,7 @@
   }
   const lazy = (name) => !native && PQ.isLazyFile(name);
   P.lazyFile = lazy;
-  async function body(f) { return lazy(f.name) ? { buf: null, blob: f } : { buf: await f.arrayBuffer() }; }
+  async function body(f) { return lazy(f.name) ? { buf: null, blob: f } : { buf: f.size > P.maxFile ? null : await f.arrayBuffer() }; }
   async function fromFileObjects(files, folder) {
     return Promise.all([...files].map(async (f) => Object.assign({ name: f.name, size: f.size, mtime: f.lastModified || Date.now(), folder: folder || '', path: null, handle: null }, await body(f))));
   }

@@ -38,7 +38,17 @@
   }
   const fname = (id) => 'f_' + String(id).replace(/[^\w-]/g, '_');
 
-  IDB.put = async function (rec) {
+  const turns = new Map();
+  function inTurn(id, fn) {
+    const run = (turns.get(id) || Promise.resolve()).then(fn, fn);
+    turns.set(id, run);
+    const done = () => { if (turns.get(id) === run) turns.delete(id); };
+    run.then(done, done);
+    return run;
+  }
+
+  IDB.put = (rec) => inTurn(rec.id, () => putNow(rec));
+  async function putNow(rec) {
     const dir = await opfs();
     const data = rec.buf || rec.blob;
     if (!dir || !data) return raw.put(rec);
@@ -46,7 +56,7 @@
       await writeHandle(await dir.getFileHandle(fname(rec.id), { create: true }), data);
       return raw.put(Object.assign({}, rec, { buf: null, blob: null, opfs: true, lazy: !rec.buf }));
     } catch (e) { return raw.put(rec); }
-  };
+  }
   IDB.all = async function () {
     const list = await raw.all();
     const dir = await opfs();
@@ -66,11 +76,11 @@
     }
     return out;
   };
-  IDB.del = async function (id) {
+  IDB.del = (id) => inTurn(id, async () => {
     const dir = await opfs();
     if (dir) { try { await dir.removeEntry(fname(id)); } catch (e) { } }
     return raw.del(id);
-  };
+  });
   IDB.clear = async function () {
     const dir = await opfs();
     if (dir) { try { for await (const name of dir.keys()) await dir.removeEntry(name); } catch (e) { } }
