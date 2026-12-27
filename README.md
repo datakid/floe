@@ -1,6 +1,6 @@
 <p align="center"><img src="images/floe-logo.png" alt="Floe logo" width="96"></p>
 
-<h1 align="center">Floe 1.2.1</h1>
+<h1 align="center">Floe 1.3.0</h1>
 
 <p align="center"><strong>Local data preparation for the web and the desktop.</strong><br>Clean and reshape messy spreadsheets with replayable steps. Nothing is uploaded.</p>
 
@@ -24,7 +24,7 @@ One codebase ships two ways:
 | Offline | Service worker + PWA install | Always offline |
 | OS integration | PWA file handlers, share target | File associations, drag & drop, single instance, macOS menu, unsaved-changes guard on close |
 
-## Unreleased
+## What's new in 1.3
 
 - Find in results with Ctrl+F.
 - Date parts and text extraction in the column menu.
