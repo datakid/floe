@@ -49,7 +49,7 @@
   const reported = new Set();
   UI.diagnostics = () => JSON.stringify({ version: PQ.VERSION, native: PQ.Platform.native, os: PQ.Platform.os, browser: navigator.userAgent, engine: UI.Engine.state, restarts: UI.Engine.restarts, errors: UI.errorLog }, null, 2);
   UI.report = (where, e) => {
-    if (!e || e.cancelled) return;
+    if (!e || e.cancelled || e.name === 'AbortError') return;
     const message = String(e.message || e);
     if (/ResizeObserver loop/.test(message)) return;
     UI.errorLog.push({ at: new Date().toISOString(), where, message, stack: String(e.stack || '').split('\n').slice(0, 4).join('\n') });

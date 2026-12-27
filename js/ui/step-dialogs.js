@@ -92,12 +92,13 @@ const lists = W.rows(inList, (c, ch) => {
   const col = W.colSelect(ctx.schema, c.col), op = W.select([['in', 'is one of'], ['not_in', 'is not one of']], c.op);
   const box = h('textarea.input', { rows: 3, placeholder: 'One value per line', 'aria-label': 'Values, one per line' });
   box.value = [...known.keys()].join('\n');
+  const initial = box.value;
   [col, op, box].forEach((x) => onAny(x, ch));
   return {
     el: h('div.grid-3', col, op, box),
     get: () => {
       const type = (ctx.schema.find((s) => s.name === col.value) || {}).type, numeric = type === 'int' || type === 'number';
-      return { col: col.value, op: op.value, values: box.value.split('\n').filter((x) => x !== '').map((x) => (known.has(x) ? known.get(x) : x === '(null)' ? null : numeric && !isNaN(+x) ? +x : x)) };
+      return { col: col.value, op: op.value, values: box.value === initial ? c.values || [] : box.value.split('\n').filter((x) => x !== '').map((x) => (known.has(x) ? known.get(x) : x === '(null)' ? null : numeric && !isNaN(+x) ? +x : x)) };
     },
   };
 }, () => ({ col: (ctx.schema[0] || {}).name, op: 'in', values: [] }), 'Add value list', ctx.changed, true);

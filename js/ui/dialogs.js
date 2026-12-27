@@ -169,7 +169,7 @@
     const prev = h('div');
     const draw = () => {
       const rows = info.kind === 'csv' && info.sample !== undefined ? PQ.IO.parseCSV(info.sample, d.value, 30).rows : info.preview || [];
-      UI.clear(prev).appendChild(h('div.mini-wrap', { style: { maxHeight: '340px' } }, h('table.mini-table', h('tbody', rows.slice(0, 30).map((r, i) => h('tr', { style: i === 0 && hd.checked ? { fontWeight: 700, background: 'var(--accent-2)' } : null }, (info.kind === 'csv' ? reparse(r) : r).map((v) => h('td', v === null ? '' : String(v)))))))));
+      UI.clear(prev).appendChild(h('div.mini-wrap', { style: { maxHeight: '340px' } }, h('table.mini-table', h('tbody', rows.slice(0, 30).map((r, i) => h('tr', { style: i === 0 && hd.checked ? { fontWeight: 700, background: 'var(--accent-2)' } : null }, r.map((v) => h('td', v === null ? '' : String(v)))))))));
     };
     hd.addEventListener('change', draw);
     ['input', 'change'].forEach((t) => d.addEventListener(t, draw));

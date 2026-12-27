@@ -362,6 +362,11 @@ f.addEventListener('load', async () => {
     if (doc.activeElement.textContent.trim() !== 'Parent') throw new Error('Left Arrow loses menu focus');
     UI().closeMenu();
     console.log('E2E editing, value lists, Window names and menu keys work');
+    pageErrors.length = 0;
+    UI().navigator(UI().App.files.find((f) => f.name === 'orders.csv').id); await sleep(900);
+    if (pageErrors.length || doc.querySelectorAll('.modal .mini-table tr').length < 2) throw new Error('the CSV preview is empty');
+    doc.querySelector('.modal .close').click(); await sleep(150);
+    console.log('E2E the CSV preview draws');
     const probe = async (width, height) => {
       frame.style.width = width + 'px'; frame.style.height = height + 'px';
       await sleep(500);
