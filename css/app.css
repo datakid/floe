@@ -118,6 +118,7 @@ body.native.os-mac #title-bar { padding-left: 76px; }
 .panel-h { display: flex; align-items: center; gap: 7px; padding: 12px 14px 6px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); }
 .panel-h i { display: none; }
 .panel-h .actions { margin-left: auto; display: flex; gap: 2px; }
+.panel-h .icon-btn i { display: inline-block; }
 .icon-btn { border: 0; background: transparent; width: 28px; height: 28px; border-radius: 8px; cursor: pointer; color: var(--muted); display: inline-grid; place-items: center; transition: background .12s, color .12s; }
 .icon-btn:hover { background: var(--panel-3); color: var(--text); }
 .icon-btn.danger:hover { background: var(--err-bg); color: var(--err); }

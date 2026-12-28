@@ -827,6 +827,15 @@
     assertEq((await PQ.Host.handle({ op: 'page', resultId: main.resultId, offset: 0, count: 3 })).rows.length, 3);
     assertEq((await PQ.Host.handle({ op: 'find', resultId: main.resultId, text: 'needle', r: 2, c: 1, dir: 1 })).hit, { r: 1, c: 0 });
   });
+  await atest('files: a Parquet file that cannot be stored is reported', async () => {
+    const put = PQ.IDB.put;
+    PQ.IDB.put = () => Promise.reject(new Error('full'));
+    try {
+      const r = await PQ.Host.handle({ op: 'addFile', name: 'unsaved.parquet', blob: new Blob(['x']) });
+      assertEq((await PQ.Host.handle({ op: 'fileSaved', id: r.file.id })).persisted, false);
+      await PQ.Host.handle({ op: 'removeFile', id: r.file.id });
+    } finally { PQ.IDB.put = put; }
+  });
   await new Promise((r) => setTimeout(r, 50));
   const sum = document.getElementById('sum');
   sum.textContent = pass + ' passed, ' + fail + ' failed';

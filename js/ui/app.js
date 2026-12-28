@@ -167,7 +167,9 @@
           const r = await UI.Engine.call('addFile', { name: file.name, buf, blob, folder: folder || file.folder || '', path: file.path || null, mtime: file.mtime || file.lastModified || null }, null, buf ? [buf] : []);
           if (file.handle) PQ.Platform.fileHandles.set(r.file.id, file.handle);
           added.push(r.file);
-          if (r.persisted === false) UI.toast(file.name + ' is open, but browser storage is full or blocked. It will not survive a reload.', 'warn', { ms: 10000 });
+          const warn = () => UI.toast(file.name + ' is open, but browser storage is full or blocked. It will not survive a reload.', 'warn', { ms: 10000 });
+          if (r.persisted === false) warn();
+          else if (PQ.isLazyFile(file.name)) UI.Engine.call('fileSaved', { id: r.file.id }).then((s) => { if (!s.persisted) warn(); }).catch((e) => UI.report('files', e));
         } catch (e) { UI.toast(file.name + ': ' + (e.message || e), 'err'); }
       }
     } finally { if (list.length > 3) App.busy(null); }

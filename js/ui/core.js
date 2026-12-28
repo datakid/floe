@@ -97,7 +97,7 @@ if (toggled) return h('div.menu');
     el.style.overflowY = 'auto';
     place(el, x, y);
     menuTrigger = trigger; if (trigger) trigger.setAttribute('aria-expanded', 'true');
-    if (opts && opts.focus !== false) { const first = el.querySelector('.mi:not(:disabled)'); if (first) first.focus(); }
+    if (opts ? opts.focus !== false : trigger && trigger.matches(':focus-visible')) { const first = el.querySelector('.mi:not(:disabled)'); if (first) first.focus(); }
     return el;
   };
   function buildMenu(items, isSub) {

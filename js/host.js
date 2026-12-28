@@ -114,6 +114,11 @@
     if (extra.id) E.clearCache();
     return { persisted: !PQ.unsavedFiles.has(rec.id), file: { id: rec.id, name: rec.name, size: rec.size, mtime: rec.mtime, folder: rec.folder, kind: PQ.IO.fileKind(rec.name) } };
   };
+  H.fileSaved = async function (m) {
+    const rec = PQ.Files.get(m.id);
+    if (rec && rec.saved) await rec.saved;
+    return { persisted: !PQ.unsavedFiles.has(m.id) };
+  };
   H.updateFile = async function (m) {
     const rec = PQ.Files.get(m.id);
     if (!rec) throw new Error('File not found');

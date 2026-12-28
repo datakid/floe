@@ -466,6 +466,7 @@
     const rec = Object.assign({ id: PQ.uid('file'), name, size: buf ? buf.byteLength : blob ? blob.size : 0, mtime: Date.now(), buf: buf || null }, extra || {});
     PQ.Files.set(rec.id, rec);
     const store = IDB.put(rec).then(() => { PQ.unsavedFiles.delete(rec.id); }, (e) => { PQ.unsavedFiles.add(rec.id); console.warn('IndexedDB unavailable, file kept in memory only', e); });
+    Object.defineProperty(rec, 'saved', { value: store });
     if (!rec.blob) await store;
     return rec;
   };
