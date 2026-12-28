@@ -24,14 +24,11 @@ One codebase ships two ways:
 | Offline | Service worker + PWA install | Always offline |
 | OS integration | PWA file handlers, share target | File associations, drag & drop, single instance, macOS menu, unsaved-changes guard on close |
 
-## Unreleased
+## What's new in 1.3
 
 - Fixed: the add buttons beside Queries and Files show their icon.
 - Fixed: menus opened from the keyboard take focus.
 - Fixed: a Parquet file that cannot be stored now shows a warning.
-
-## What's new in 1.3
-
 - Closing an idle tab no longer overwrites newer work saved by another tab; only pending edits are written.
 - Aborted browser storage writes now fail instead of waiting forever, and a file that could not be stored shows a warning.
 - Queries sent while the engine restarts wait for their files. An engine that cannot load reports it once instead of restarting endlessly.
