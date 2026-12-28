@@ -198,6 +198,11 @@ f.addEventListener('load', async () => {
       if (!cancelledPage || !cancelledPage.cancelled) throw new Error('Native page did not cancel');
       blockPage = false;
       console.log('E2E pending native page cancelled');
+      if (!N.shouldRun('find', { resultId: out.resultId }, project)) throw new Error('Find on a Polars result goes to the built-in worker');
+      const hits = [];
+      for (const [text, dir] of [['-', 1], ['-', -1], ['zzz', 1]]) hits.push((await N.call('find', { resultId: out.resultId, text, r: 0, c: 0, dir })).hit);
+      if (JSON.stringify(hits) !== JSON.stringify([{ r: 2, c: 1 }, { r: 2, c: 1 }, null])) throw new Error('Find on a Polars result returned ' + JSON.stringify(hits));
+      console.log('E2E Find searches Polars results');
       const collect = w.gc || self.gc;
       if (!collect) throw new Error('garbage collection is not exposed; run the browser with --js-flags=--expose-gc');
       let ref;

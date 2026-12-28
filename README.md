@@ -24,6 +24,10 @@ One codebase ships two ways:
 | Offline | Service worker + PWA install | Always offline |
 | OS integration | PWA file handlers, share target | File associations, drag & drop, single instance, macOS menu, unsaved-changes guard on close |
 
+## Unreleased
+
+- Fixed: Find works on results from the desktop Polars engine.
+
 ## What's new in 1.3
 
 - Fixed: the add buttons beside Queries and Files show their icon.

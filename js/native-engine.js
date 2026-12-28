@@ -4,6 +4,7 @@
   const inv = (c, a) => T.core.invoke(c, a);
   const N = (UI.NativeEngine = { ready: false, info: null, results: new Set(), disabled: false, gen: 0 });
   const schemas = new Map();
+  const totals = new Map();
 
   N.available = () => N.ready && !N.disabled;
   N.status = () => ({ ready: N.available(), polars: N.info && N.info.polars, version: N.info && N.info.version });
@@ -42,7 +43,7 @@
 
   N.shouldRun = function (op, msg, project) {
     if (!N.available()) { UI.Engine.nativeReason = N.disabled ? 'Polars is turned off' : null; return false; }
-    if (op === 'page' || op === 'profile' || op === 'distinct') return N.results.has(msg.resultId);
+    if (op === 'page' || op === 'profile' || op === 'distinct' || op === 'find') return N.results.has(msg.resultId);
     if (op === 'evaluate') {
       if (msg.draft) return false;
       const r = lower(project, msg.qid, msg.upto);
@@ -105,6 +106,24 @@
     return v;
   }
 
+  const FIND_PAGE = 5000;
+  async function find(gen, msg) {
+    const schema = schemas.get(msg.resultId), q = String(msg.text || '').toLowerCase();
+    if (!schema) throw new Error('Polars result expired. Run the query again.');
+    const w = schema.length, total = (totals.get(msg.resultId) || 0) * w, step = msg.dir < 0 ? -1 : 1;
+    if (!q || !total) return { hit: null };
+    let i = msg.r * w + msg.c, loaded = -1, rows = [];
+    for (let k = 0; k < total; k++) {
+      i = (i + step + total) % total;
+      const c = i % w, r = (i - c) / w, p = Math.floor(r / FIND_PAGE);
+      if (p !== loaded) { rows = await page(gen, msg.resultId, p * FIND_PAGE, FIND_PAGE, schema); loaded = p; }
+      const v = rows[r - p * FIND_PAGE][c];
+      if (v === null || v === undefined || PQ.isErr(v)) continue;
+      if (String(PQ.fmtValue(v, schema[c].type)).toLowerCase().includes(q)) return { hit: { r, c } };
+    }
+    return { hit: null };
+  }
+
   N.call = async function (op, msg) {
     const gen = N.gen;
     if (op === 'evaluate') {
@@ -114,7 +133,8 @@
       const firstPage = guard(gen, await page(gen, r.resultId, 0, 200, r.schema));
       N.results.add(r.resultId);
       schemas.set(r.resultId, r.schema);
-      while (N.results.size > 12) { const old = N.results.values().next().value; N.results.delete(old); schemas.delete(old); }
+      totals.set(r.resultId, r.n);
+      while (N.results.size > 12) { const old = N.results.values().next().value; N.results.delete(old); schemas.delete(old); totals.delete(old); }
       const q = project.queries.find((x) => x.id === msg.qid);
       const upto = msg.upto === undefined || msg.upto === null ? q.steps.length - 1 : msg.upto;
       const states = q.steps.slice(0, upto + 1).map((s, i) => (i === upto ? { ok: true, rows: r.n, cols: r.schema.length, schema: r.schema, ms: r.ms, cached: false, truncated: r.truncated } : { ok: true, rows: 0, cols: 0, ms: 0, cached: false, native: true }));
@@ -136,6 +156,7 @@
       return { rows: r.rows, path, written: true };
     }
     if (op === 'page') return { rows: await page(gen, msg.resultId, msg.offset, msg.count) };
+    if (op === 'find') return find(gen, msg);
     if (op === 'profile') return invoke(gen, 'engine_call', { op: 'profile', args: { resultId: msg.resultId, col: msg.col } });
     if (op === 'distinct') {
       return invoke(gen, 'engine_call', { op: 'distinct', args: { resultId: msg.resultId, col: msg.col } }).then((r) => {
